@@ -751,6 +751,7 @@ fun CloudTab(
         val phase = cloud?.phase.orEmpty()
         val prices = cloud?.specPrices ?: emptyMap()
         val busyAction = phase.isNotBlank()
+        val curSpec = cloud?.currentSpec.orEmpty()
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -772,7 +773,6 @@ fun CloudTab(
                         else MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                val curSpec = cloud?.currentSpec.orEmpty()
                 val curPrice = cloud?.currentPrice
                 StatusLine(
                     "当前规格",
