@@ -76,18 +76,18 @@ object ImgCache {
 }
 
 /**
- * 书架图片：内存 -> 磁盘 -> 网络，逐级回落。
+ * 书架图片：内存 -> 磁盘 -> 直连 CDN -> 桥接代理，逐级回落。
  * 断网时仍能显示已缓存的图，不会变成空白。
  */
 @Composable
 fun CivImage(bridge: String, path: String, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
     val ctx = LocalContext.current
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = path) {
+    val bmp by produceState<Bitmap?>(initialValue = null, key1 = path, key2 = bridge) {
         value = ImgCache.map[path]
         if (value == null && path.isNotBlank()) {
             value = withContext(Dispatchers.IO) {
                 try {
-                    Civ.image(ctx, path)
+                    Civ.image(ctx, path, bridge)
                 } catch (_: Exception) {
                     null
                 }

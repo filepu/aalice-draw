@@ -21,11 +21,17 @@ import kotlin.math.min
  *  - 缓存是磁盘上的事实来源，App 打开立刻有内容，不依赖任何服务在线；
  *  - 图片按 URL 哈希落盘，二次打开秒开。
  *
- * Civitai 在国内可直连（实测 HTTP 200），因此浏览不需要经过本机桥接。
+ * 域名策略（国内可用性实测）：
+ *  - civitai.com 在国内不可达（且已被 Clash fake-ip 接管，测不出真实结果）；
+ *  - civitai.red 是官方 2026-04 起提供的第二入口，API 完全兼容，**手机直连可用**；
+ *  - 但图片 CDN 只有 image.civitai.com，red 不提供图片域名。
+ *  所以：API 直连 civitai.red，图片回落到本机桥接代理。
+ *
  * 桥接只保留 CloudStudio 操作与 LoRA 下载（需要账号凭据）。
  */
 object Civ {
-    const val BASE = "https://civitai.com"
+    /** API 域名：red 在国内直连可用。 */
+    const val BASE = "https://civitai.red"
     private const val CDN = "https://image.civitai.com"
 
     private val client = OkHttpClient.Builder()
@@ -139,7 +145,7 @@ object Civ {
             url.replace("/original=true", "/width=$width")
         else url
 
-    /** 取回原始大图地址（反推用）。 */
+    /** 取回原始大图地址（反推用）。兼容旧的桥接代理路径。 */
     fun originalUrl(url: String): String {
         if (!url.contains("/civitai/img?")) return url
         val q = url.substringAfter("?u=", "")
@@ -152,8 +158,13 @@ object Civ {
 
     // ---------------- 图片磁盘缓存 ----------------
 
-    /** 取图片：内存 -> 磁盘 -> 网络，逐级回落。 */
-    fun image(ctx: Context, url: String): Bitmap? {
+    /**
+     * 取图片：内存 -> 磁盘 -> 直连 CDN -> 桥接代理。
+     *
+     * image.civitai.com 在国内通常不通，所以直连失败后经本机桥接取
+     * （桥接在你电脑上，通畅）。桥接也挂了就返回 null，界面显示占位。
+     */
+    fun image(ctx: Context, url: String, bridge: String = ""): Bitmap? {
         if (url.isBlank()) return null
         mem[url]?.let { return it }
         val f = File(imgCacheDir(ctx), key(url) + ".jpg")
@@ -167,17 +178,42 @@ object Civ {
             } catch (_: Exception) {
             }
         }
-        val real = if (url.startsWith(CDN) || url.startsWith(BASE)) url else url
-        return try {
-            val req = Request.Builder().url(real).header("User-Agent", "StarDraw/1.0").get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val bytes = resp.body?.bytes() ?: return null
+        // 1) 直连 CDN
+        val bytes = fetchBytes(url)
+        if (bytes != null) {
+            try {
+                f.writeBytes(bytes)
+            } catch (_: Exception) {
+            }
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { mem[url] = it }
+        }
+        // 2) 回落到本机桥接代理
+        if (bridge.isNotBlank()) {
+            val proxied = "/civitai/img?u=" + java.net.URLEncoder.encode(url, "UTF-8")
+            val b2 = fetchBytes(normalizeBridge(bridge) + proxied)
+            if (b2 != null) {
                 try {
-                    f.writeBytes(bytes)
+                    f.writeBytes(b2)
                 } catch (_: Exception) {
                 }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { mem[url] = it }
+                return BitmapFactory.decodeByteArray(b2, 0, b2.size)?.also { mem[url] = it }
+            }
+        }
+        return null
+    }
+
+    private fun normalizeBridge(b: String): String {
+        var s = b.trim().trimEnd('/')
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
+        return s
+    }
+
+    private fun fetchBytes(url: String): ByteArray? {
+        return try {
+            val req = Request.Builder().url(url).header("User-Agent", "StarDraw/1.0").get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                resp.body?.bytes()
             }
         } catch (_: Exception) {
             null
