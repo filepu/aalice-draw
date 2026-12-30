@@ -39,6 +39,12 @@ object Civ {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    // 图片专用：短超时，避免一张图卡住整个列表的加载
+    private val imgClient = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
     // URL -> 已解码图片，避免同一张图重复解码
     val mem = ConcurrentHashMap<String, Bitmap>()
 
@@ -161,10 +167,11 @@ object Civ {
     // ---------------- 图片磁盘缓存 ----------------
 
     /**
-     * 取图片：内存 -> 磁盘 -> 直连 CDN -> 桥接代理。
+     * 取图片：内存 -> 磁盘 -> 桥接代理 -> 直连 CDN。
      *
-     * image.civitai.com 在国内通常不通，所以直连失败后经本机桥接取
-     * （桥接在你电脑上，通畅）。桥接也挂了就返回 null，界面显示占位。
+     * 顺序很关键：image.civitai.com 在国内不通，直连会白等满连接超时
+     * （每张图 15 秒，转圈感极强）。所以桥接可用时直接走桥接，
+     * 只有桥接没配/挂掉才退而尝试直连。
      */
     fun image(ctx: Context, url: String, bridge: String = ""): Bitmap? {
         if (url.isBlank()) return null
@@ -180,28 +187,28 @@ object Civ {
             } catch (_: Exception) {
             }
         }
-        // 1) 直连 CDN
-        val bytes = fetchBytes(url)
-        if (bytes != null) {
-            try {
-                f.writeBytes(bytes)
-            } catch (_: Exception) {
-            }
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { mem[url] = it }
-        }
-        // 2) 回落到本机桥接代理
+        // 1) 桥接代理优先：电脑通，且已做磁盘缓存
         if (bridge.isNotBlank()) {
             val proxied = "/civitai/img?u=" + java.net.URLEncoder.encode(url, "UTF-8")
-            val b2 = fetchBytes(normalizeBridge(bridge) + proxied)
-            if (b2 != null) {
-                try {
-                    f.writeBytes(b2)
-                } catch (_: Exception) {
-                }
-                return BitmapFactory.decodeByteArray(b2, 0, b2.size)?.also { mem[url] = it }
+            val b1 = fetchBytes(normalizeBridge(bridge) + proxied)
+            if (b1 != null) {
+                return decodeAndCache(b1, f, url)
             }
         }
+        // 2) 兜底直连 CDN
+        val bytes = fetchBytes(url)
+        if (bytes != null) {
+            return decodeAndCache(bytes, f, url)
+        }
         return null
+    }
+
+    private fun decodeAndCache(bytes: ByteArray, f: File, url: String): Bitmap? {
+        try {
+            f.writeBytes(bytes)
+        } catch (_: Exception) {
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { mem[url] = it }
     }
 
     private fun normalizeBridge(b: String): String {
@@ -213,7 +220,7 @@ object Civ {
     private fun fetchBytes(url: String): ByteArray? {
         return try {
             val req = Request.Builder().url(url).header("User-Agent", "StarDraw/1.0").get().build()
-            client.newCall(req).execute().use { resp ->
+            imgClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 resp.body?.bytes()
             }
