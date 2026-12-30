@@ -219,10 +219,10 @@ object Civ {
 
     private fun favFile(ctx: Context) = File(ctx.filesDir, "civ_favorites.json")
 
-    fun loadFavorites(ctx: Context): Pair<List<JSONObject>, List<JSONObject>> {
+    fun loadFavorites(ctx: Context): Pair<MutableList<JSONObject>, MutableList<JSONObject>> {
         return try {
             val f = favFile(ctx)
-            if (!f.exists()) return Pair(emptyList(), emptyList())
+            if (!f.exists()) return Pair(mutableListOf(), mutableListOf())
             val o = JSONObject(f.readText(Charsets.UTF_8))
             val ma = o.optJSONArray("models") ?: JSONArray()
             val ia = o.optJSONArray("images") ?: JSONArray()
@@ -232,12 +232,11 @@ object Civ {
             for (i in 0 until ia.length()) ia.optJSONObject(i)?.let { imgs.add(it) }
             Pair(ms, imgs)
         } catch (_: Exception) {
-            Pair(emptyList(), emptyList())
+            Pair(mutableListOf(), mutableListOf())
         }
     }
 
-    fun saveFavorites(ctx: Context, models: List<JSONObject>, images: List<JSONObject>) {
-        try {
+    fun saveFavorites(ctx: Context, models: List<JSONObject>, images: List<JSONObject>) {        try {
             val ma = JSONArray()
             for (m in models) ma.put(m)
             val ia = JSONArray()
