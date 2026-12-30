@@ -268,6 +268,10 @@ object Api {
         val url: String,
         val prompt: String,
         val modelId: Long,
+        val baseModel: String = "",
+        val username: String = "",
+        val width: Int = 0,
+        val height: Int = 0,
     )
 
     data class CivFavorites(val models: List<CivModel>, val images: List<CivImage>)
@@ -298,6 +302,12 @@ object Api {
             o.optString("fileName"), o.optDouble("sizeKB", 0.0) / 1024.0, imgs,
         )
     }
+
+    private fun civImageOf(o: JSONObject): CivImage = CivImage(
+        o.optLong("id"), o.optString("url"), o.optString("prompt"),
+        o.optLong("modelId"), o.optString("baseModel"), o.optString("username"),
+        o.optInt("width"), o.optInt("height"),
+    )
 
     private fun civModel(o: JSONObject): CivModel {
         val vers = mutableListOf<CivVersion>()
@@ -331,8 +341,7 @@ object Api {
         val arr = o.optJSONArray("items") ?: JSONArray()
         for (i in 0 until arr.length()) {
             val x = arr.optJSONObject(i) ?: continue
-            items.add(CivImage(x.optLong("id"), x.optString("url"),
-                x.optString("prompt"), x.optLong("modelId")))
+            items.add(civImageOf(x))
         }
         return items to o.optString("nextCursor")
     }
@@ -346,8 +355,7 @@ object Api {
         val ia = o.optJSONArray("images") ?: JSONArray()
         for (i in 0 until ia.length()) {
             val x = ia.optJSONObject(i) ?: continue
-            images.add(CivImage(x.optLong("id"), x.optString("url"),
-                x.optString("prompt"), x.optLong("modelId")))
+            images.add(civImageOf(x))
         }
         return CivFavorites(models, images)
     }

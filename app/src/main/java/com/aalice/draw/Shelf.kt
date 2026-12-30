@@ -130,9 +130,12 @@ fun modelFrom(o: JSONObject): Api.CivModel {
 
 fun imageJson(i: Api.CivImage): JSONObject = JSONObject()
     .put("id", i.id).put("url", i.url).put("prompt", i.prompt).put("modelId", i.modelId)
+    .put("baseModel", i.baseModel).put("username", i.username)
+    .put("width", i.width).put("height", i.height)
 
 fun imageFrom(o: JSONObject): Api.CivImage = Api.CivImage(
-    o.optLong("id"), o.optString("url"), o.optString("prompt"), o.optLong("modelId"))
+    o.optLong("id"), o.optString("url"), o.optString("prompt"), o.optLong("modelId"),
+    o.optString("baseModel"), o.optString("username"), o.optInt("width"), o.optInt("height"))
 
 // ---------------- 书架（模型，默认自选） ----------------
 
@@ -453,7 +456,17 @@ fun ImageFeed(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (bi.modelId > 0) "模型 #${bi.modelId}" else "",
+                            buildString {
+                                if (bi.baseModel.isNotBlank()) append(bi.baseModel)
+                                if (bi.username.isNotBlank()) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append(bi.username)
+                                }
+                                if (bi.width > 0) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("${bi.width}×${bi.height}")
+                                }
+                            },
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                             modifier = Modifier.weight(1f),
