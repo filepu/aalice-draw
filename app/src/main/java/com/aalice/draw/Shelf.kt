@@ -137,6 +137,9 @@ fun imageFrom(o: JSONObject): Api.CivImage = Api.CivImage(
     o.optLong("id"), o.optString("url"), o.optString("prompt"), o.optLong("modelId"),
     o.optString("baseModel"), o.optString("username"), o.optInt("width"), o.optInt("height"))
 
+// 书架收藏的 LoRA：key=容器文件名（提交画图用），label=显示名，versionId=下载用
+data class ShelfLora(val key: String, val label: String, val versionId: Long)
+
 // ---------------- 书架（模型，默认自选） ----------------
 
 @OptIn(ExperimentalMaterial3Api::class)

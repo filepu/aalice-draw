@@ -124,6 +124,7 @@ fun MainScreen() {
     var preset by remember { mutableStateOf(Store.preset(ctx)) }
     var features by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loraStrength by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+    var shelfLoras by remember { mutableStateOf<List<ShelfLora>>(emptyList()) }
     var seedText by remember { mutableStateOf("") }
     var width by remember { mutableStateOf(1024) }
     var height by remember { mutableStateOf(1536) }
@@ -321,7 +322,21 @@ fun MainScreen() {
     }
 
     LaunchedEffect(tab) {
-        if (tab == 2 && info == null && server.isNotBlank()) loadInfo()
+        if (tab == 2) {
+            if (info == null && server.isNotBlank()) loadInfo()
+            if (bridge.isNotBlank()) {
+                try {
+                    val favs = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
+                    shelfLoras = favs.models
+                        .filter { it.type.equals("LORA", true) }
+                        .mapNotNull { m ->
+                            val v = m.versions.firstOrNull { it.fileName.isNotBlank() } ?: return@mapNotNull null
+                            ShelfLora(v.fileName, m.name, v.id)
+                        }
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     fun startDraw() {
@@ -348,6 +363,37 @@ fun MainScreen() {
             try {
                 val loras = loraStrength.map { (name, s) -> name to s }
                 val base = Api.normalizeBase(server)
+                // 容器里没有的已选 LoRA 自动下载
+                if (loras.isNotEmpty()) {
+                    var have = info?.loras ?: emptyList()
+                    try {
+                        val i = withContext(Dispatchers.IO) { Api.info(base) }
+                        info = i
+                        have = i.loras
+                    } catch (_: Exception) {
+                    }
+                    val opts = shelfLoras.associateBy { it.key }
+                    for ((name, _) in loras) {
+                        val present = have.any {
+                            it == name || it.substringAfterLast('/') == name.substringAfterLast('/')
+                        }
+                        if (!present) {
+                            val opt = opts[name] ?: throw Exception("缺少 $name")
+                            if (bridge.isBlank()) throw Exception("未设置桥接")
+                            progress = "下载 ${opt.label}"
+                            withContext(Dispatchers.IO) { Api.civDownload(bridge, opt.versionId, "LORA", opt.label) }
+                            var n = 0
+                            while (isActive) {
+                                delay(3000)
+                                val s = withContext(Dispatchers.IO) { Api.civDownloadState(bridge, opt.versionId) }
+                                if (s == "done") break
+                                if (s == "error") throw Exception("下载失败：${opt.label}")
+                                if (++n > 200) throw Exception("下载超时：${opt.label}")
+                            }
+                            progress = "提交中"
+                        }
+                    }
+                }
                 val res = withContext(Dispatchers.IO) {
                     Api.draw(
                         base, prompt.trim(), negative.trim(),
@@ -530,6 +576,7 @@ fun MainScreen() {
                     info = info,
                     features = features, onFeatures = { features = it },
                     loraStrength = loraStrength, onLoraStrength = { loraStrength = it },
+                    loraOptions = shelfLoras,
                     seedText = seedText, onSeedText = { seedText = it },
                     width = width, onWidth = { width = it },
                     height = height, onHeight = { height = it },
@@ -583,6 +630,7 @@ fun DrawTab(
     info: Api.Info?,
     features: Set<String>, onFeatures: (Set<String>) -> Unit,
     loraStrength: Map<String, Float>, onLoraStrength: (Map<String, Float>) -> Unit,
+    loraOptions: List<ShelfLora>,
     seedText: String, onSeedText: (String) -> Unit,
     width: Int, onWidth: (Int) -> Unit,
     height: Int, onHeight: (Int) -> Unit,
@@ -733,12 +781,18 @@ fun DrawTab(
                     )
                 }
 
-                // 容器未连接时用内置 LoRA 列表，不依赖探测容器
-                val loras = info?.loras?.takeIf { it.isNotEmpty() }
-                    ?: listOf("Neuro-Sama.safetensors", "Neuro-sama_evil_neuro_vtuber_epoch_10.safetensors")
+                // LoRA 列表来自书架收藏（type=LORA），默认全部关闭（暗），点选后亮起并出现强度滑杆
                 SectionTitle("LoRA")
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (name in loras) {
+                if (loraOptions.isEmpty()) {
+                    Text(
+                        "空",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    )
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (opt in loraOptions) {
+                            val name = opt.key
                             val selected = loraStrength.containsKey(name)
                             Card(
                                 colors = CardDefaults.cardColors(
@@ -755,7 +809,7 @@ fun DrawTab(
                                                     if (selected) remove(name) else put(name, 0.85f)
                                                 })
                                             },
-                                            label = { Text(name.substringAfterLast('/'), fontSize = 12.sp) },
+                                            label = { Text(opt.label, fontSize = 12.sp) },
                                             enabled = !busy,
                                         )
                                         if (selected) {
@@ -781,6 +835,7 @@ fun DrawTab(
                             }
                         }
                     }
+                }
             }
         }
 
