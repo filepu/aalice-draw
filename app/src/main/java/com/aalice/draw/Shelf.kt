@@ -267,7 +267,7 @@ fun ModelShelf(
         scope.launch {
             val (ms, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
             val kept = ms.filterNot { it.optLong("id") == m.id }
-            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, kept, is) }
+            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, kept, imgs) }
             loadFavs()
         }
     }
