@@ -137,4 +137,60 @@ object Api {
             return resp.body?.bytes() ?: throw IOException("图片内容为空")
         }
     }
+
+    // ---------- 本机桥接服务（Cookie / token 只留在本机，不进 App） ----------
+
+    data class CloudStatus(
+        val container: String = "未知",
+        val remainingHours: Double? = null,
+        val signinText: String = "",
+        val rewardHours: Double? = null,
+        val specs: List<String> = emptyList(),
+    )
+
+    private fun bridgeCall(base: String, path: String, body: String? = null): JSONObject {
+        val o = JSONObject(if (body == null) get(base, path) else post(base, path, body))
+        if (!o.optBoolean("ok", true)) {
+            throw IOException(o.optString("error", "桥接调用失败"))
+        }
+        return o
+    }
+
+    fun cloudStatus(base: String): CloudStatus {
+        val o = bridgeCall(base, "/status")
+        val specs = mutableListOf<String>()
+        val arr = o.optJSONArray("specs") ?: JSONArray()
+        for (i in 0 until arr.length()) specs.add(arr.getString(i))
+        val hours = if (o.isNull("remaining_hours")) null else o.getDouble("remaining_hours")
+        val reward = if (o.isNull("reward_hours")) null else o.getDouble("reward_hours")
+        return CloudStatus(
+            o.optString("container", "未知"), hours,
+            o.optString("signin_text", ""), reward, specs,
+        )
+    }
+
+    fun cloudSignin(base: String): String {
+        val o = bridgeCall(base, "/signin", "{}")
+        return o.optString("status_text", "签到已执行")
+    }
+
+    fun cloudPower(base: String, on: Boolean): String {
+        val o = bridgeCall(base, if (on) "/on" else "/off", "{}")
+        return o.optString("status", if (on) "已开机" else "已关机")
+    }
+
+    fun cloudGpu(base: String, spec: String): String {
+        val o = bridgeCall(base, "/gpu", JSONObject().put("spec", spec).toString())
+        return o.optString("note", "已切换至 $spec")
+    }
+
+    fun cloudLink(base: String, port: Int = 8199): String {
+        val o = bridgeCall(base, "/link", JSONObject().put("port", port).toString())
+        val link = o.opt("link")
+        return when (link) {
+            is String -> link
+            is JSONObject -> link.optString("url", link.toString())
+            else -> throw IOException("未获取到端口链接")
+        }
+    }
 }
