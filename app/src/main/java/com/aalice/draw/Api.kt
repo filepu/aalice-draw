@@ -199,7 +199,16 @@ object Api {
         val link = o.opt("link")
         return when (link) {
             is String -> link
-            is JSONObject -> link.optString("url", link.toString())
+            is JSONObject -> {
+                val url = link.optString("url", "")
+                val host = link.optString("host", "")
+                val scheme = link.optString("scheme", "https")
+                when {
+                    url.isNotBlank() -> url
+                    host.isNotBlank() -> "$scheme://$host"
+                    else -> throw IOException("未获取到端口链接")
+                }
+            }
             else -> throw IOException("未获取到端口链接")
         }
     }

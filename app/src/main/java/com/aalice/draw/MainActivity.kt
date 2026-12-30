@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -295,6 +296,18 @@ fun MainScreen() {
                             Icon(Icons.Filled.Refresh, contentDescription = "停止")
                         }
                     }
+                    IconButton(onClick = {
+                        if (server.isBlank()) {
+                            Toast.makeText(ctx, "请先设置画图服务器地址", Toast.LENGTH_SHORT).show()
+                            tab = 1
+                        } else {
+                            ctx.startActivity(
+                                Intent(ctx, WebViewActivity::class.java).putExtra("url", server),
+                            )
+                        }
+                    }) {
+                        Icon(Icons.Filled.Public, contentDescription = "打开网页版")
+                    }
                     IconButton(onClick = { tab = 1 }) {
                         Icon(Icons.Filled.Settings, contentDescription = "云服务")
                     }
@@ -357,6 +370,15 @@ fun MainScreen() {
                             Store.setServer(ctx, url)
                             serverDraft = url
                             "已获取端口链接并填入服务器地址"
+                        }
+                    },
+                    onOpenWeb = {
+                        if (server.isBlank()) {
+                            Toast.makeText(ctx, "请先设置画图服务器地址", Toast.LENGTH_SHORT).show()
+                        } else {
+                            ctx.startActivity(
+                                Intent(ctx, WebViewActivity::class.java).putExtra("url", server),
+                            )
                         }
                     },
                 )
@@ -617,6 +639,7 @@ fun CloudTab(
     onPower: (Boolean) -> Unit,
     onGpu: () -> Unit,
     onLink: () -> Unit,
+    onOpenWeb: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -676,7 +699,10 @@ fun CloudTab(
 
         // GPU 切换
         SectionTitle("切换 GPU")
-        val specs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
+        val allSpecs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
+        // CPU 规格只显示最小的前三个，GPU 规格全部保留
+        val specs = allSpecs.filter { it.contains("核") }.take(3) +
+            allSpecs.filter { !it.contains("核") }
         val stock = cloud?.specStock ?: emptyMap()
         Text(
             "✓ 有货   × 缺货（缺货不可选；库存实时变化，刷新状态可更新）",
@@ -720,11 +746,12 @@ fun CloudTab(
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = onTestServer, enabled = !checking, modifier = Modifier.weight(1f)) {
                 Text(if (checking) "测试中…" else "测试并保存")
             }
             OutlinedButton(onClick = onLink, enabled = !cloudBusy) { Text("自动获取") }
+            OutlinedButton(onClick = onOpenWeb, enabled = server.isNotBlank()) { Text("WebView") }
         }
 
         if (cloudMsg.isNotBlank()) {
