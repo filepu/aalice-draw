@@ -242,4 +242,143 @@ object Api {
             else -> throw IOException("未获取到端口链接")
         }
     }
+
+    data class CivVersion(
+        val id: Long,
+        val name: String,
+        val baseModel: String,
+        val fileName: String,
+        val sizeMB: Double,
+        val images: List<String>,
+    )
+
+    data class CivModel(
+        val id: Long,
+        val name: String,
+        val type: String,
+        val creator: String,
+        val downloads: Long,
+        val likes: Long,
+        val cover: String,
+        val versions: List<CivVersion>,
+    )
+
+    data class CivImage(
+        val id: Long,
+        val url: String,
+        val prompt: String,
+        val modelId: Long,
+    )
+
+    data class CivFavorites(val models: List<CivModel>, val images: List<CivImage>)
+
+    fun civUrl(bridge: String, path: String): String =
+        normalizeBase(bridge) + if (path.startsWith("/")) path else "/$path"
+
+    fun civFetchBytes(bridge: String, path: String): ByteArray {
+        val req = Request.Builder().url(civUrl(bridge, path)).get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            return resp.body?.bytes() ?: throw IOException("空图片")
+        }
+    }
+
+    private fun civObj(bridge: String, path: String): JSONObject {
+        val o = JSONObject(get(bridge, path))
+        if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "请求失败"))
+        return o
+    }
+
+    private fun civVer(o: JSONObject): CivVersion {
+        val imgs = mutableListOf<String>()
+        val arr = o.optJSONArray("images") ?: JSONArray()
+        for (i in 0 until arr.length()) imgs.add(arr.optString(i))
+        return CivVersion(
+            o.optLong("id"), o.optString("name"), o.optString("baseModel"),
+            o.optString("fileName"), o.optDouble("sizeKB", 0.0) / 1024.0, imgs,
+        )
+    }
+
+    private fun civModel(o: JSONObject): CivModel {
+        val vers = mutableListOf<CivVersion>()
+        val arr = o.optJSONArray("versions") ?: JSONArray()
+        for (i in 0 until arr.length()) vers.add(civVer(arr.optJSONObject(i) ?: JSONObject()))
+        return CivModel(
+            o.optLong("id"), o.optString("name"), o.optString("type"),
+            o.optString("creator"), o.optLong("downloads"), o.optLong("likes"),
+            o.optString("cover"), vers,
+        )
+    }
+
+    fun civModels(bridge: String, q: String, types: String, page: Int): Pair<List<CivModel>, Boolean> {
+        val params = mutableListOf("page=$page", "sort=Most Downloaded")
+        if (q.isNotBlank()) params.add("q=" + java.net.URLEncoder.encode(q.trim(), "UTF-8"))
+        if (types.isNotBlank()) params.add("types=" + types)
+        val o = civObj(bridge, "/civitai/models?" + params.joinToString("&"))
+        val items = mutableListOf<CivModel>()
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        for (i in 0 until arr.length()) items.add(civModel(arr.optJSONObject(i) ?: JSONObject()))
+        return items to o.optBoolean("hasMore")
+    }
+
+    fun civImages(bridge: String, page: Int): Pair<List<CivImage>, Boolean> {
+        val o = civObj(bridge, "/civitai/images?sort=Most%20Reactions&page=$page")
+        val items = mutableListOf<CivImage>()
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val x = arr.optJSONObject(i) ?: continue
+            items.add(CivImage(x.optLong("id"), x.optString("url"),
+                x.optString("prompt"), x.optLong("modelId")))
+        }
+        return items to o.optBoolean("hasMore")
+    }
+
+    fun civFavorites(bridge: String): CivFavorites {
+        val o = civObj(bridge, "/civitai/favorites")
+        val models = mutableListOf<CivModel>()
+        val ma = o.optJSONArray("models") ?: JSONArray()
+        for (i in 0 until ma.length()) models.add(civModel(ma.optJSONObject(i) ?: JSONObject()))
+        val images = mutableListOf<CivImage>()
+        val ia = o.optJSONArray("images") ?: JSONArray()
+        for (i in 0 until ia.length()) {
+            val x = ia.optJSONObject(i) ?: continue
+            images.add(CivImage(x.optLong("id"), x.optString("url"),
+                x.optString("prompt"), x.optLong("modelId")))
+        }
+        return CivFavorites(models, images)
+    }
+
+    fun civSaveFavorite(bridge: String, kind: String, data: JSONObject): String {
+        val body = JSONObject().put("kind", kind).put("data", data).toString()
+        val o = JSONObject(post(bridge, "/civitai/favorite", body))
+        if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "收藏失败"))
+        return o.optString("saved")
+    }
+
+    fun civRemoveFavorite(bridge: String, kind: String, id: Long) {
+        val req = Request.Builder()
+            .url(civUrl(bridge, "/civitai/favorite?id=$id&kind=$kind"))
+            .delete().build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            val o = JSONObject(body)
+            if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "取消失败"))
+        }
+    }
+
+    fun civDownload(bridge: String, versionId: Long, type: String, name: String) {
+        val body = JSONObject()
+            .put("versionId", versionId)
+            .put("type", type)
+            .put("name", name)
+            .toString()
+        val o = JSONObject(post(bridge, "/civitai/download", body))
+        if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "下载失败"))
+    }
+
+    fun civDownloadState(bridge: String, versionId: Long): String {
+        val o = civObj(bridge, "/civitai/download?versionId=$versionId")
+        return o.optString("state", "unknown")
+    }
 }

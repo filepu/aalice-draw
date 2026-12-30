@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -308,7 +309,7 @@ fun MainScreen() {
             return
         }
         if (server.isBlank()) {
-            tab = 1
+            tab = 2
             showAddress = true
             return
         }
@@ -377,7 +378,7 @@ fun MainScreen() {
     fun openWeb() {
         if (server.isBlank()) {
             Toast.makeText(ctx, "未设置地址", Toast.LENGTH_SHORT).show()
-            tab = 1
+            tab = 2
             showAddress = true
         } else {
             ctx.startActivity(Intent(ctx, WebViewActivity::class.java).putExtra("url", server))
@@ -391,7 +392,7 @@ fun MainScreen() {
                     Text(
                         when {
                             busy -> progress
-                            tab == 0 -> connMsg
+                            tab == 1 -> connMsg
                             else -> "星绘"
                         },
                         fontWeight = FontWeight.Bold,
@@ -399,25 +400,31 @@ fun MainScreen() {
                     )
                 },
                 actions = {
-                    if (busy) {
-                        IconButton(onClick = {
-                            pollJob?.cancel()
-                            ctx.stopService(Intent(ctx, DrawService::class.java))
-                            busy = false
-                            progress = ""
-                        }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "停止")
+                    if (tab == 0) {
+                        IconButton(onClick = { openWeb() }) {
+                            Icon(Icons.Filled.Public, contentDescription = "网页")
                         }
-                    }
-                    IconButton(onClick = { openWeb() }) {
-                        Icon(Icons.Filled.Public, contentDescription = "网页")
-                    }
-                    IconButton(onClick = {
-                        tab = 1
-                        showAddress = true
-                        if (cloud == null) refreshCloud(bridgeDraft, silent = true)
-                    }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "地址")
+                    } else {
+                        if (busy) {
+                            IconButton(onClick = {
+                                pollJob?.cancel()
+                                ctx.stopService(Intent(ctx, DrawService::class.java))
+                                busy = false
+                                progress = ""
+                            }) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "停止")
+                            }
+                        }
+                        IconButton(onClick = { openWeb() }) {
+                            Icon(Icons.Filled.Public, contentDescription = "网页")
+                        }
+                        IconButton(onClick = {
+                            tab = 2
+                            showAddress = true
+                            if (cloud == null) refreshCloud(bridgeDraft, silent = true)
+                        }) {
+                            Icon(Icons.Filled.Settings, contentDescription = "地址")
+                        }
                     }
                 },
             )
@@ -427,13 +434,19 @@ fun MainScreen() {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
+                    icon = { Icon(Icons.Filled.GridView, contentDescription = null) },
+                    label = { Text("书架") },
+                )
+                NavigationBarItem(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
                     icon = { Icon(Icons.Filled.Brush, contentDescription = null) },
                     label = { Text("画图") },
                 )
                 NavigationBarItem(
-                    selected = tab == 1,
+                    selected = tab == 2,
                     onClick = {
-                        tab = 1
+                        tab = 2
                         if (cloud == null) refreshCloud(bridgeDraft, silent = true)
                     },
                     icon = { Icon(Icons.Filled.CloudQueue, contentDescription = null) },
@@ -444,6 +457,22 @@ fun MainScreen() {
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad)) {
             if (tab == 0) {
+                ShelfScreen(
+                    bridge = bridge.ifBlank { "http://192.168.1.6:8899" },
+                    onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
+                    onOpenDraw = {
+                        tab = 1
+                        if (server.isNotBlank()) {
+                            scope.launch {
+                                try {
+                                    info = withContext(Dispatchers.IO) { Api.info(server) }
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                    },
+                )
+            } else if (tab == 1) {
                 DrawTab(
                     prompt = prompt, onPrompt = { prompt = it },
                     negative = negative, onNegative = { negative = it },
