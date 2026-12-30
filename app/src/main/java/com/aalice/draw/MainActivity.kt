@@ -181,8 +181,9 @@ fun MainScreen() {
                 bridge = normalized
                 Store.setBridge(ctx, normalized)
                 bridgeDraft = normalized
-                if (cloud.specStock[gpuSpec] == "OUT_OF_STOCK") {
-                    cloud.specStock
+                val status = cloud
+                if (status != null && status.specStock[gpuSpec] == "OUT_OF_STOCK") {
+                    status.specStock
                         .filter { (k, v) -> v == "SUFFICIENT" && !k.contains("核") }
                         .keys.firstOrNull()?.let { gpuSpec = it }
                 }
