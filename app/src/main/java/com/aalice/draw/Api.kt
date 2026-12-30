@@ -1,0 +1,140 @@
+package com.aalice.draw
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** HTTP client for the Flask bridge running inside the Cloud Studio container. */
+object Api {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+    private val JSON = "application/json; charset=utf-8".toMediaType()
+
+    data class Info(
+        val vram: Double?,
+        val loras: List<String>,
+        val presets: List<Pair<String, String>>,
+        val features: List<String>,
+    )
+
+    data class DrawResult(val promptId: String, val seed: Long)
+
+    data class Status(
+        val state: String,
+        val images: List<Pair<String, String>> = emptyList(),
+        val detail: String = "",
+    )
+
+    fun normalizeBase(raw: String): String {
+        var s = raw.trim().trimEnd('/')
+        if (s.isEmpty()) throw IOException("请先填写服务器地址")
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "https://$s"
+        return s
+    }
+
+    private fun get(base: String, path: String): String {
+        val req = Request.Builder().url(normalizeBase(base) + path).get().build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(200)}")
+            return body
+        }
+    }
+
+    private fun post(base: String, path: String, json: String): String {
+        val req = Request.Builder()
+            .url(normalizeBase(base) + path)
+            .post(json.toRequestBody(JSON))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(300)}")
+            return body
+        }
+    }
+
+    fun info(base: String): Info {
+        val o = JSONObject(get(base, "/api/info"))
+        val loras = mutableListOf<String>()
+        val la = o.optJSONArray("loras") ?: JSONArray()
+        for (i in 0 until la.length()) loras.add(la.getString(i))
+        val presets = mutableListOf<Pair<String, String>>()
+        val pa = o.optJSONArray("presets") ?: JSONArray()
+        for (i in 0 until pa.length()) {
+            val p = pa.getJSONObject(i)
+            presets.add(p.getString("id") to p.getString("label"))
+        }
+        val features = mutableListOf<String>()
+        val fa = o.optJSONArray("features") ?: JSONArray()
+        for (i in 0 until fa.length()) features.add(fa.getString(i))
+        val vram = if (o.isNull("vram")) null else o.getDouble("vram")
+        return Info(vram, loras, presets, features)
+    }
+
+    fun draw(
+        base: String,
+        prompt: String,
+        negative: String,
+        preset: String,
+        features: List<String>,
+        loras: List<Pair<String, Float>>,
+        seed: Long?,
+        width: Int,
+        height: Int,
+    ): DrawResult {
+        val body = JSONObject().apply {
+            put("prompt", prompt)
+            put("negative", negative)
+            put("preset", preset)
+            put("features", JSONArray(features))
+            put("loras", JSONArray().apply {
+                for ((name, strength) in loras) {
+                    put(JSONObject().put("name", name).put("strength", strength.toDouble()))
+                }
+            })
+            if (seed != null) put("seed", seed) else put("seed", "random")
+            put("width", width)
+            put("height", height)
+        }
+        val o = JSONObject(post(base, "/api/draw", body.toString()))
+        if (o.has("error")) throw IOException(o.getString("error"))
+        return DrawResult(o.getString("prompt_id"), o.getLong("seed"))
+    }
+
+    fun status(base: String, pid: String): Status {
+        val o = JSONObject(get(base, "/api/status/$pid"))
+        val state = o.optString("state", "running")
+        val imgs = mutableListOf<Pair<String, String>>()
+        val arr = o.optJSONArray("images") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val im = arr.getJSONObject(i)
+            imgs.add(im.getString("url") to im.optString("name", "image.png"))
+        }
+        return Status(state, imgs, o.optString("detail", ""))
+    }
+
+    fun pickerConfirm(base: String): Int {
+        return try {
+            val o = JSONObject(post(base, "/api/picker/confirm", "{}"))
+            o.optInt("confirmed", 0)
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    fun fetchImage(base: String, path: String): ByteArray {
+        val url = if (path.startsWith("http")) path else normalizeBase(base) + path
+        val req = Request.Builder().url(url).get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("图片下载失败 HTTP ${resp.code}")
+            return resp.body?.bytes() ?: throw IOException("图片内容为空")
+        }
+    }
+}
