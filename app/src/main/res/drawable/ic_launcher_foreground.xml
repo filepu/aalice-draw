@@ -4,25 +4,67 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 魔法星光：主四角星（右上） -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#ECEEF5"
-        android:strokeWidth="4"
-        android:strokeLineJoin="round"
-        android:pathData="M26,30 Q26,26 30,26 L78,26 Q82,26 82,30 L82,78 Q82,82 78,82 L30,82 Q26,82 26,78 Z" />
+        android:fillColor="#FFE082"
+        android:pathData="M78,13 Q80.5,23.5 91,26 Q80.5,28.5 78,39 Q75.5,28.5 65,26 Q75.5,23.5 78,13 Z" />
     <path
-        android:fillColor="#9CB8FF"
-        android:pathData="M40,72 L68,44 L74,50 L46,78 Z" />
-    <path
-        android:fillColor="#FFC857"
-        android:pathData="M40,72 L46,78 L35,81 Z" />
+        android:fillColor="#FFF8E1"
+        android:pathData="M78,19 Q79,24.5 84.5,26 Q79,27.5 78,33 Q77,27.5 71.5,26 Q77,24.5 78,19 Z" />
+
+    <!-- 小星光 -->
     <path
         android:fillColor="#FF8FA3"
-        android:pathData="M68,44 L74,50 L79,45 Q81,43 79,41 L75,37 Q73,35 71,37 L66,42 Z" />
+        android:pathData="M28,24 Q29.2,30.8 36,32 Q29.2,33.2 28,40 Q26.8,33.2 20,32 Q26.8,30.8 28,24 Z" />
     <path
         android:fillColor="#7EE0C0"
-        android:pathData="M35,34 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+        android:pathData="M84,64 Q85,69.5 90.5,70.5 Q85,71.5 84,77 Q83,71.5 77.5,70.5 Q83,69.5 84,64 Z" />
+    <path
+        android:fillColor="#9CB8FF"
+        android:pathData="M40,78 Q41,82 45,83 Q41,84 40,88 Q39,84 35,83 Q39,82 40,78 Z" />
+
+    <!-- 星尘圆点 -->
+    <path
+        android:fillColor="#FFE082"
+        android:fillAlpha="0.85"
+        android:pathData="M62,20 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+    <path
+        android:fillColor="#9CB8FF"
+        android:fillAlpha="0.9"
+        android:pathData="M88,46 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0" />
     <path
         android:fillColor="#FF8FA3"
-        android:pathData="M47,34 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+        android:fillAlpha="0.8"
+        android:pathData="M22,58 m-1.8,0 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0" />
+    <path
+        android:fillColor="#7EE0C0"
+        android:fillAlpha="0.8"
+        android:pathData="M64,84 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+
+    <!-- 魔法画笔：粉色尾帽 -->
+    <path
+        android:fillColor="#FF8FA3"
+        android:pathData="M37.9,67.9 L42.1,72.1 L37.1,77.1 L32.9,72.9 Z" />
+    <!-- 笔杆主体 -->
+    <path
+        android:fillColor="#B8A6FF"
+        android:pathData="M42.1,72.1 L70.1,44.1 L65.9,39.9 L37.9,67.9 Z" />
+    <!-- 笔杆高光 -->
+    <path
+        android:fillColor="#EAE3FF"
+        android:pathData="M39.9,68.1 L67.9,40.1 L66.6,38.8 L38.6,66.8 Z" />
+    <!-- 金色笔箍 -->
+    <path
+        android:fillColor="#FFC857"
+        android:pathData="M70.4,44.4 L73.2,41.6 L68.4,36.8 L65.6,39.6 Z" />
+    <path
+        android:fillColor="#FFE9A8"
+        android:pathData="M68.4,40.5 L71.2,37.7 L70.2,36.7 L67.4,39.5 Z" />
+    <!-- 笔尖 -->
+    <path
+        android:fillColor="#FFF3D6"
+        android:pathData="M73.2,41.6 L80,31 L68.4,36.8 Z" />
+    <path
+        android:fillColor="#FFC857"
+        android:pathData="M76.6,36.3 L80,31 L72.6,35.5 Z" />
 </vector>
