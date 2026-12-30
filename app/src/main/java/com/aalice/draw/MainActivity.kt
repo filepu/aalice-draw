@@ -120,15 +120,15 @@ fun MainScreen() {
     var imageSaved by remember { mutableStateOf(false) }
 
     var prompt by remember { mutableStateOf(Store.prompt(ctx)) }
-    var negative by remember { mutableStateOf("") }
+    var negative by remember { mutableStateOf(Store.negative(ctx)) }
     var preset by remember { mutableStateOf(Store.preset(ctx)) }
-    var features by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var loraStrength by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+    var features by remember { mutableStateOf(Store.features(ctx)) }
+    var loraStrength by remember { mutableStateOf(Store.loraStrength(ctx)) }
     var shelfLoras by remember { mutableStateOf<List<ShelfLora>>(emptyList()) }
-    var seedText by remember { mutableStateOf("") }
-    var width by remember { mutableStateOf(1024) }
-    var height by remember { mutableStateOf(1536) }
-    var showAdvanced by remember { mutableStateOf(false) }
+    var seedText by remember { mutableStateOf(Store.seed(ctx)) }
+    var width by remember { mutableStateOf(Store.width(ctx)) }
+    var height by remember { mutableStateOf(Store.height(ctx)) }
+    var showAdvanced by remember { mutableStateOf(Store.showAdvanced(ctx)) }
 
     var busy by remember { mutableStateOf(false) }
     var pollJob by remember { mutableStateOf<Job?>(null) }
@@ -336,6 +336,7 @@ fun MainScreen() {
                     shelfLoras = loaded
                     // 已取消收藏的 LoRA 从已选状态里剔除
                     loraStrength = loraStrength.filterKeys { k -> loaded.any { it.key == k } }
+                    Store.setLoraStrength(ctx, loraStrength)
                 } catch (_: Exception) {
                 }
             }
@@ -573,17 +574,17 @@ fun MainScreen() {
                     },
                 )
                 2 -> DrawTab(
-                    prompt = prompt, onPrompt = { prompt = it },
-                    negative = negative, onNegative = { negative = it },
-                    preset = preset, onPreset = { preset = it },
+                    prompt = prompt, onPrompt = { prompt = it; Store.setPrompt(ctx, it) },
+                    negative = negative, onNegative = { negative = it; Store.setNegative(ctx, it) },
+                    preset = preset, onPreset = { preset = it; Store.setPreset(ctx, it) },
                     info = info,
-                    features = features, onFeatures = { features = it },
-                    loraStrength = loraStrength, onLoraStrength = { loraStrength = it },
+                    features = features, onFeatures = { features = it; Store.setFeatures(ctx, it) },
+                    loraStrength = loraStrength, onLoraStrength = { loraStrength = it; Store.setLoraStrength(ctx, it) },
                     loraOptions = shelfLoras,
-                    seedText = seedText, onSeedText = { seedText = it },
-                    width = width, onWidth = { width = it },
-                    height = height, onHeight = { height = it },
-                    showAdvanced = showAdvanced, onShowAdvanced = { showAdvanced = it },
+                    seedText = seedText, onSeedText = { seedText = it; Store.setSeed(ctx, it) },
+                    width = width, onWidth = { width = it; Store.setWidth(ctx, it) },
+                    height = height, onHeight = { height = it; Store.setHeight(ctx, it) },
+                    showAdvanced = showAdvanced, onShowAdvanced = { showAdvanced = it; Store.setShowAdvanced(ctx, it) },
                     busy = busy, progress = progress, error = error,
                     result = result, onResult = { result = it },
                     onDraw = { startDraw() },

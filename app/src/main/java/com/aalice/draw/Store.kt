@@ -15,6 +15,13 @@ object Store {
     private const val KEY_BRIDGE = "bridge_url"
     private const val KEY_PROMPT = "prompt"
     private const val KEY_PRESET = "preset"
+    private const val KEY_NEGATIVE = "negative"
+    private const val KEY_FEATURES = "features"
+    private const val KEY_LORAS = "lora_strength"
+    private const val KEY_SEED = "seed"
+    private const val KEY_WIDTH = "width"
+    private const val KEY_HEIGHT = "height"
+    private const val KEY_ADV = "show_advanced"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
@@ -36,6 +43,59 @@ object Store {
     fun preset(ctx: Context): String = prefs(ctx).getString(KEY_PRESET, "anima-turbo") ?: "anima-turbo"
     fun setPreset(ctx: Context, v: String) {
         prefs(ctx).edit().putString(KEY_PRESET, v).apply()
+    }
+
+    fun negative(ctx: Context): String = prefs(ctx).getString(KEY_NEGATIVE, "") ?: ""
+    fun setNegative(ctx: Context, v: String) {
+        prefs(ctx).edit().putString(KEY_NEGATIVE, v).apply()
+    }
+
+    fun features(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(KEY_FEATURES, emptySet())?.toSet() ?: emptySet()
+    fun setFeatures(ctx: Context, v: Set<String>) {
+        prefs(ctx).edit().putStringSet(KEY_FEATURES, v).apply()
+    }
+
+    fun loraStrength(ctx: Context): Map<String, Float> {
+        val raw = prefs(ctx).getString(KEY_LORAS, "") ?: ""
+        if (raw.isBlank()) return emptyMap()
+        return try {
+            val o = org.json.JSONObject(raw)
+            val m = mutableMapOf<String, Float>()
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                m[k] = o.optDouble(k, 0.85).toFloat()
+            }
+            m
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+    fun setLoraStrength(ctx: Context, v: Map<String, Float>) {
+        val o = org.json.JSONObject()
+        for ((k, s) in v) o.put(k, s.toDouble())
+        prefs(ctx).edit().putString(KEY_LORAS, o.toString()).apply()
+    }
+
+    fun seed(ctx: Context): String = prefs(ctx).getString(KEY_SEED, "") ?: ""
+    fun setSeed(ctx: Context, v: String) {
+        prefs(ctx).edit().putString(KEY_SEED, v).apply()
+    }
+
+    fun width(ctx: Context): Int = prefs(ctx).getInt(KEY_WIDTH, 1024)
+    fun setWidth(ctx: Context, v: Int) {
+        prefs(ctx).edit().putInt(KEY_WIDTH, v).apply()
+    }
+
+    fun height(ctx: Context): Int = prefs(ctx).getInt(KEY_HEIGHT, 1536)
+    fun setHeight(ctx: Context, v: Int) {
+        prefs(ctx).edit().putInt(KEY_HEIGHT, v).apply()
+    }
+
+    fun showAdvanced(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ADV, false)
+    fun setShowAdvanced(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_ADV, v).apply()
     }
 
     fun saveToGallery(ctx: Context, bitmap: Bitmap, filename: String): String {
