@@ -34,10 +34,14 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -112,6 +116,8 @@ fun MainScreen() {
     var targetSpec by remember { mutableStateOf("") }
     var specTouched by remember { mutableStateOf(false) }
     var showAddress by remember { mutableStateOf(false) }
+    var shelfSearch by remember { mutableStateOf(false) }
+    var imageSaved by remember { mutableStateOf(false) }
 
     var prompt by remember { mutableStateOf(Store.prompt(ctx)) }
     var negative by remember { mutableStateOf("") }
@@ -309,7 +315,7 @@ fun MainScreen() {
             return
         }
         if (server.isBlank()) {
-            tab = 2
+            tab = 3
             showAddress = true
             return
         }
@@ -378,7 +384,7 @@ fun MainScreen() {
     fun openWeb() {
         if (server.isBlank()) {
             Toast.makeText(ctx, "未设置地址", Toast.LENGTH_SHORT).show()
-            tab = 2
+            tab = 3
             showAddress = true
         } else {
             ctx.startActivity(Intent(ctx, WebViewActivity::class.java).putExtra("url", server))
@@ -392,7 +398,7 @@ fun MainScreen() {
                     Text(
                         when {
                             busy -> progress
-                            tab == 1 -> connMsg
+                            tab == 2 -> connMsg
                             else -> "星绘"
                         },
                         fontWeight = FontWeight.Bold,
@@ -400,30 +406,41 @@ fun MainScreen() {
                     )
                 },
                 actions = {
-                    if (tab == 0) {
-                        IconButton(onClick = { openWeb() }) {
-                            Icon(Icons.Filled.Public, contentDescription = "网页")
-                        }
-                    } else {
-                        if (busy) {
-                            IconButton(onClick = {
-                                pollJob?.cancel()
-                                ctx.stopService(Intent(ctx, DrawService::class.java))
-                                busy = false
-                                progress = ""
-                            }) {
-                                Icon(Icons.Filled.Refresh, contentDescription = "停止")
+                    when (tab) {
+                        0 -> {
+                            IconButton(onClick = { shelfSearch = !shelfSearch }) {
+                                Icon(Icons.Filled.Search, contentDescription = "搜索")
                             }
                         }
-                        IconButton(onClick = { openWeb() }) {
-                            Icon(Icons.Filled.Public, contentDescription = "网页")
+                        1 -> {
+                            IconButton(onClick = { imageSaved = !imageSaved }) {
+                                Icon(
+                                    if (imageSaved) Icons.Filled.Star else Icons.Outlined.Star,
+                                    contentDescription = "自选",
+                                )
+                            }
                         }
-                        IconButton(onClick = {
-                            tab = 2
-                            showAddress = true
-                            if (cloud == null) refreshCloud(bridgeDraft, silent = true)
-                        }) {
-                            Icon(Icons.Filled.Settings, contentDescription = "地址")
+                        else -> {
+                            if (busy) {
+                                IconButton(onClick = {
+                                    pollJob?.cancel()
+                                    ctx.stopService(Intent(ctx, DrawService::class.java))
+                                    busy = false
+                                    progress = ""
+                                }) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "停止")
+                                }
+                            }
+                            IconButton(onClick = { openWeb() }) {
+                                Icon(Icons.Filled.Public, contentDescription = "网页")
+                            }
+                            IconButton(onClick = {
+                                tab = 3
+                                showAddress = true
+                                if (cloud == null) refreshCloud(bridgeDraft, silent = true)
+                            }) {
+                                Icon(Icons.Filled.Settings, contentDescription = "地址")
+                            }
                         }
                     }
                 },
@@ -440,13 +457,19 @@ fun MainScreen() {
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
+                    icon = { Icon(Icons.Filled.Photo, contentDescription = null) },
+                    label = { Text("图片") },
+                )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
                     icon = { Icon(Icons.Filled.Brush, contentDescription = null) },
                     label = { Text("画图") },
                 )
                 NavigationBarItem(
-                    selected = tab == 2,
+                    selected = tab == 3,
                     onClick = {
-                        tab = 2
+                        tab = 3
                         if (cloud == null) refreshCloud(bridgeDraft, silent = true)
                     },
                     icon = { Icon(Icons.Filled.CloudQueue, contentDescription = null) },
@@ -456,12 +479,14 @@ fun MainScreen() {
         },
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad)) {
-            if (tab == 0) {
-                ShelfScreen(
+            when (tab) {
+                0 -> ModelShelf(
                     bridge = bridge,
+                    searchActive = shelfSearch,
+                    onSearchActiveChange = { shelfSearch = it },
                     onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
                     onOpenDraw = {
-                        tab = 1
+                        tab = 2
                         if (server.isNotBlank()) {
                             scope.launch {
                                 try {
@@ -472,8 +497,12 @@ fun MainScreen() {
                         }
                     },
                 )
-            } else if (tab == 1) {
-                DrawTab(
+                1 -> ImageFeed(
+                    bridge = bridge,
+                    savedActive = imageSaved,
+                    onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
+                )
+                2 -> DrawTab(
                     prompt = prompt, onPrompt = { prompt = it },
                     negative = negative, onNegative = { negative = it },
                     preset = preset, onPreset = { preset = it },
@@ -488,7 +517,7 @@ fun MainScreen() {
                     result = result, onResult = { result = it },
                     onDraw = { startDraw() },
                 )
-            } else {
+                else -> {
                 CloudTab(
                     serverDraft = serverDraft, onServerDraft = { serverDraft = it },
                     connMsg = connMsg, checking = checking, onTestServer = { testConnection() },
@@ -519,6 +548,7 @@ fun MainScreen() {
                     },
                     onOpenWeb = { openWeb() },
                 )
+                }
             }
         }
     }

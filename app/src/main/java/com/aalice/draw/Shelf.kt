@@ -2,8 +2,9 @@ package com.aalice.draw
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,13 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Button
@@ -42,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -131,58 +133,44 @@ fun imageJson(i: Api.CivImage): JSONObject = JSONObject()
 fun imageFrom(o: JSONObject): Api.CivImage = Api.CivImage(
     o.optLong("id"), o.optString("url"), o.optString("prompt"), o.optLong("modelId"))
 
+// ---------------- 书架（模型，默认自选） ----------------
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShelfScreen(
+fun ModelShelf(
     bridge: String,
+    searchActive: Boolean,
+    onSearchActiveChange: (Boolean) -> Unit,
     onToast: (String) -> Unit,
     onOpenDraw: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var section by remember { mutableStateOf(0) } // 0 模型 1 图片 2 收藏
     var query by remember { mutableStateOf("") }
     var types by remember { mutableStateOf("") }
-    var models by remember { mutableStateOf<List<Api.CivModel>>(emptyList()) }
-    var images by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
-    var favModels by remember { mutableStateOf<List<Api.CivModel>>(emptyList()) }
-    var favImages by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
-    var favKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var feed by remember { mutableStateOf<List<Api.CivModel>>(emptyList()) }
+    var favs by remember { mutableStateOf<List<Api.CivModel>>(emptyList()) }
+    var favIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var nextCursor by remember { mutableStateOf("") }
     var hasMore by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var detail by remember { mutableStateOf<Api.CivModel?>(null) }
-    var bigImage by remember { mutableStateOf<Api.CivImage?>(null) }
-
-    // 返回键：详情/大图优先退出内层页面，不退出 App
-    androidx.activity.compose.BackHandler(
-        enabled = detail != null || bigImage != null ||
-            section != 0 || query.isNotBlank() || types.isNotBlank()
-    ) {
-        if (detail != null || bigImage != null) {
-            detail = null
-            bigImage = null
-        } else {
-            section = 0
-            query = ""
-            types = ""
-        }
-    }
+    // 网格状态提升到这里，进详情再返回时保留滚动位置
+    val favState = rememberLazyGridState()
+    val feedState = rememberLazyGridState()
 
     fun loadFavs() {
         scope.launch {
             try {
                 val f = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
-                favModels = f.models
-                favImages = f.images
-                favKeys = f.models.map { "m:${it.id}" }.toSet() + f.images.map { "i:${it.id}" }.toSet()
-            } catch (e: Exception) {
-                error = e.message?.take(80) ?: ""
+                favs = f.models
+                favIds = f.models.map { it.id }.toSet()
+            } catch (_: Exception) {
             }
         }
     }
 
-    fun loadModels(cur: String, append: Boolean) {
+    fun loadFeed(cur: String, append: Boolean) {
         if (loading) return
         loading = true
         error = ""
@@ -191,7 +179,7 @@ fun ShelfScreen(
                 val (items, next) = withContext(Dispatchers.IO) {
                     Api.civModels(bridge, query, types, cur)
                 }
-                models = if (append) models + items else items
+                feed = if (append) feed + items.filter { n -> feed.none { it.id == n.id } } else items
                 nextCursor = next
                 hasMore = next.isNotBlank()
             } catch (e: Exception) {
@@ -202,14 +190,177 @@ fun ShelfScreen(
         }
     }
 
-    fun loadImages(cur: String, append: Boolean) {
+    LaunchedEffect(bridge) { if (bridge.isNotBlank()) loadFavs() }
+
+    LaunchedEffect(searchActive, query, types, bridge) {
+        if (!searchActive || bridge.isBlank()) return@LaunchedEffect
+        feed = emptyList()
+        nextCursor = ""
+        hasMore = false
+        loadFeed("", false)
+    }
+
+    val feedAtEnd by remember {
+        derivedStateOf {
+            val info = feedState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+        }
+    }
+    LaunchedEffect(feedAtEnd, hasMore, loading) {
+        if (searchActive && feedAtEnd && hasMore && !loading) loadFeed(nextCursor, true)
+    }
+
+    fun addFav(m: Api.CivModel) {
+        if (favIds.contains(m.id)) {
+            onToast("已在自选")
+            return
+        }
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { Api.civSaveFavorite(bridge, "model", modelJson(m)) }
+                loadFavs()
+                onToast("已加入自选")
+            } catch (e: Exception) {
+                onToast(e.message?.take(60) ?: "失败")
+            }
+        }
+    }
+
+    fun removeFav(m: Api.CivModel) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { Api.civRemoveFavorite(bridge, "model", m.id) }
+                loadFavs()
+            } catch (e: Exception) {
+                onToast(e.message?.take(60) ?: "失败")
+            }
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = detail != null) { detail = null }
+    androidx.activity.compose.BackHandler(enabled = detail == null && searchActive) {
+        onSearchActiveChange(false)
+    }
+
+    val dm = detail
+    if (dm != null) {
+        ModelDetail(
+            bridge, dm, favIds.contains(dm.id),
+            onBack = { detail = null },
+            onFav = { if (favIds.contains(dm.id)) removeFav(dm) else addFav(dm) },
+            onDone = { onToast("已下载"); detail = null; onOpenDraw() },
+        )
+        return
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (searchActive) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                singleLine = true,
+                placeholder = { Text("搜索模型", fontSize = 13.sp) },
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                for ((id, label) in listOf("" to "全部", "LORA" to "LoRA", "Checkpoint" to "底模")) {
+                    FilterChip(
+                        selected = types == id,
+                        onClick = { types = id },
+                        label = { Text(label, fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+            }
+            if (error.isNotBlank()) {
+                Text(error, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+            }
+            LazyVerticalGrid(
+                state = feedState,
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(feed, key = { "m${it.id}" }) { m ->
+                    ModelCard(bridge, m, favIds.contains(m.id),
+                        onClick = { detail = m }, onLong = { addFav(m) })
+                }
+                if (loading || hasMore) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
+        } else {
+            if (favs.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("空", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                }
+            } else {
+                LazyVerticalGrid(
+                    state = favState,
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(favs, key = { "m${it.id}" }) { m ->
+                        ModelCard(bridge, m, true,
+                            onClick = { detail = m }, onLong = { removeFav(m) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 图片流 ----------------
+
+@Composable
+fun ImageFeed(
+    bridge: String,
+    savedActive: Boolean,
+    onToast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var feed by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
+    var favs by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
+    var favIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var nextCursor by remember { mutableStateOf("") }
+    var hasMore by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var bigImage by remember { mutableStateOf<Api.CivImage?>(null) }
+    val feedState = rememberLazyGridState()
+    val favState = rememberLazyGridState()
+
+    fun loadFavs() {
+        scope.launch {
+            try {
+                val f = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
+                favs = f.images
+                favIds = f.images.map { it.id }.toSet()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun loadFeed(cur: String, append: Boolean) {
         if (loading) return
         loading = true
         error = ""
         scope.launch {
             try {
                 val (items, next) = withContext(Dispatchers.IO) { Api.civImages(bridge, cur) }
-                images = if (append) images + items else items
+                feed = if (append) feed + items.filter { n -> feed.none { it.id == n.id } } else items
                 nextCursor = next
                 hasMore = next.isNotBlank()
             } catch (e: Exception) {
@@ -220,26 +371,44 @@ fun ShelfScreen(
         }
     }
 
-    LaunchedEffect(section, query, types, bridge) {
-        if (bridge.isBlank()) return@LaunchedEffect
-        loadFavs()
-        nextCursor = ""
-        when (section) {
-            0 -> loadModels("", false)
-            1 -> loadImages("", false)
+    LaunchedEffect(bridge) {
+        if (bridge.isNotBlank()) {
+            loadFavs()
+            loadFeed("", false)
         }
     }
 
-    fun toggleFav(m: Api.CivModel) {
-        val key = "m:${m.id}"
-        val on = !favKeys.contains(key)
+    val feedAtEnd by remember {
+        derivedStateOf {
+            val info = feedState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+        }
+    }
+    LaunchedEffect(feedAtEnd, hasMore, loading) {
+        if (!savedActive && feedAtEnd && hasMore && !loading) loadFeed(nextCursor, true)
+    }
+
+    fun addFav(i: Api.CivImage) {
+        if (favIds.contains(i.id)) {
+            onToast("已在自选")
+            return
+        }
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    if (on) Api.civSaveFavorite(bridge, "model", modelJson(m))
-                    else Api.civRemoveFavorite(bridge, "model", m.id)
-                }
-                favKeys = if (on) favKeys + key else favKeys - key
+                withContext(Dispatchers.IO) { Api.civSaveFavorite(bridge, "image", imageJson(i)) }
+                loadFavs()
+                onToast("已加入自选")
+            } catch (e: Exception) {
+                onToast(e.message?.take(60) ?: "失败")
+            }
+        }
+    }
+
+    fun removeFav(i: Api.CivImage) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { Api.civRemoveFavorite(bridge, "image", i.id) }
                 loadFavs()
             } catch (e: Exception) {
                 onToast(e.message?.take(60) ?: "失败")
@@ -247,31 +416,8 @@ fun ShelfScreen(
         }
     }
 
-    fun toggleFav(i: Api.CivImage) {
-        val key = "i:${i.id}"
-        val on = !favKeys.contains(key)
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    if (on) Api.civSaveFavorite(bridge, "image", imageJson(i))
-                    else Api.civRemoveFavorite(bridge, "image", i.id)
-                }
-                favKeys = if (on) favKeys + key else favKeys - key
-                loadFavs()
-            } catch (e: Exception) {
-                onToast(e.message?.take(60) ?: "失败")
-            }
-        }
-    }
+    androidx.activity.compose.BackHandler(enabled = bigImage != null) { bigImage = null }
 
-    val dm = detail
-    if (dm != null) {
-        ModelDetail(bridge, dm, favKeys.contains("m:${dm.id}"),
-            onBack = { detail = null },
-            onFav = { toggleFav(dm) },
-            onDone = { onToast("已下载"); detail = null; onOpenDraw() })
-        return
-    }
     val bi = bigImage
     if (bi != null) {
         Column(Modifier.fillMaxSize()) {
@@ -283,9 +429,9 @@ fun ShelfScreen(
                 IconButton(onClick = { bigImage = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                 }
-                IconButton(onClick = { toggleFav(bi) }) {
+                IconButton(onClick = { if (favIds.contains(bi.id)) removeFav(bi) else addFav(bi) }) {
                     Icon(
-                        if (favKeys.contains("i:${bi.id}")) Icons.Filled.Star else Icons.Outlined.Star,
+                        if (favIds.contains(bi.id)) Icons.Filled.Star else Icons.Outlined.Star,
                         contentDescription = null,
                     )
                 }
@@ -296,101 +442,46 @@ fun ShelfScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-            for ((idx, label) in listOf("模型", "图片", "收藏").withIndex()) {
-                FilterChip(
-                    selected = section == idx,
-                    onClick = { section = idx },
-                    label = { Text(label, fontSize = 12.sp) },
-                    modifier = Modifier.weight(1f),
-                )
-                if (idx < 2) Spacer(Modifier.width(6.dp))
-            }
-        }
-        if (section == 0) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                singleLine = true,
-                placeholder = { Text("搜索", fontSize = 12.sp) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-                for ((id, label) in listOf("" to "全部", "LORA" to "LoRA", "Checkpoint" to "底模")) {
-                    FilterChip(
-                        selected = types == id,
-                        onClick = { types = id },
-                        label = { Text(label, fontSize = 11.sp) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-            }
-        }
         if (error.isNotBlank()) {
-            Text(error, Modifier.padding(horizontal = 12.dp), fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.error)
+            Text(error, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
         }
-        when (section) {
-            0 -> LazyVerticalGrid(
+        if (savedActive) {
+            if (favs.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("空", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                }
+            } else {
+                LazyVerticalGrid(
+                    state = favState,
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(favs, key = { "i${it.id}" }) { i ->
+                        ImageCard(bridge, i, true, onClick = { bigImage = i }, onLong = { removeFav(i) })
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                state = feedState,
                 columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize().weight(1f),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                items(models, key = { "m${it.id}" }) { m ->
-                    ModelCard(bridge, m, favKeys.contains("m:${m.id}"),
-                        onClick = { detail = m }, onFav = { toggleFav(m) })
+                items(feed, key = { "i${it.id}" }) { i ->
+                    ImageCard(bridge, i, favIds.contains(i.id),
+                        onClick = { bigImage = i }, onLong = { addFav(i) })
                 }
-                if (hasMore && !loading) {
+                if (loading || hasMore) {
                     item {
-                        Button(onClick = { loadModels(nextCursor, true) }) { Text("更多") }
-                    }
-                }
-            }
-            1 -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize().weight(1f),
-            ) {
-                items(images, key = { "i${it.id}" }) { i ->
-                    ImageCard(bridge, i, favKeys.contains("i:${i.id}"),
-                        onClick = { bigImage = i }, onFav = { toggleFav(i) })
-                }
-                if (hasMore && !loading) {
-                    item {
-                        Button(onClick = { loadImages(nextCursor, true) }) { Text("更多") }
-                    }
-                }
-            }
-            else -> Column(
-                Modifier.fillMaxSize().weight(1f).verticalScroll(rememberScrollState()).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (favModels.isEmpty() && favImages.isEmpty()) {
-                    Text("空", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                }
-                favModels.chunked(2).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (m in row) {
-                            Box(Modifier.weight(1f)) {
-                                ModelCard(bridge, m, true,
-                                    onClick = { detail = m }, onFav = { toggleFav(m) })
-                            }
-                        }
-                    }
-                }
-                favImages.chunked(2).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (i in row) {
-                            Box(Modifier.weight(1f)) {
-                                ImageCard(bridge, i, true,
-                                    onClick = { bigImage = i }, onFav = { toggleFav(i) })
-                            }
+                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         }
                     }
                 }
@@ -399,15 +490,16 @@ fun ShelfScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ModelCard(
     bridge: String, m: Api.CivModel, fav: Boolean,
-    onClick: () -> Unit, onFav: () -> Unit,
+    onClick: () -> Unit, onLong: () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong),
     ) {
         Column {
             if (m.cover.isNotBlank()) {
@@ -426,11 +518,12 @@ fun ModelCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onFav, modifier = Modifier.size(26.dp)) {
+                if (fav) {
                     Icon(
-                        if (fav) Icons.Filled.Star else Icons.Outlined.Star,
+                        Icons.Filled.Star,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -438,25 +531,25 @@ fun ModelCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ImageCard(
     bridge: String, i: Api.CivImage, fav: Boolean,
-    onClick: () -> Unit, onFav: () -> Unit,
+    onClick: () -> Unit, onLong: () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong),
     ) {
         Box {
             CivImage(bridge, i.url, Modifier.fillMaxWidth().aspectRatio(0.8f))
-            IconButton(onClick = onFav, modifier = Modifier.align(Alignment.TopEnd).size(28.dp)) {
+            if (fav) {
                 Icon(
-                    if (fav) Icons.Filled.Star else Icons.Outlined.Star,
+                    Icons.Filled.Star,
                     contentDescription = null,
-                    tint = if (fav) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp),
                 )
             }
         }
