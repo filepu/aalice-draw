@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -329,6 +330,7 @@ fun ImageFeed(
     bridge: String,
     savedActive: Boolean,
     onToast: (String) -> Unit,
+    onUsePrompt: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var feed by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
@@ -436,7 +438,34 @@ fun ImageFeed(
                     )
                 }
             }
-            CivImage(bridge, bi.url, Modifier.fillMaxWidth().weight(1f), ContentScale.Fit)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                CivImage(bridge, bi.url, Modifier.fillMaxWidth().height(380.dp), ContentScale.Fit)
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (bi.prompt.isNotBlank()) {
+                        Text(bi.prompt, fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+                    } else {
+                        Text("无提示词", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (bi.modelId > 0) "模型 #${bi.modelId}" else "",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (bi.prompt.isNotBlank()) {
+                            TextButton(onClick = { onUsePrompt(bi.prompt) }) {
+                                Text("用此提示词画图", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
         return
     }

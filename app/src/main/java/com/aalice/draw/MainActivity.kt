@@ -501,6 +501,11 @@ fun MainScreen() {
                     bridge = bridge,
                     savedActive = imageSaved,
                     onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
+                    onUsePrompt = {
+                        prompt = it
+                        Store.setPrompt(ctx, it)
+                        tab = 2
+                    },
                 )
                 2 -> DrawTab(
                     prompt = prompt, onPrompt = { prompt = it },
