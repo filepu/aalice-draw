@@ -12,6 +12,7 @@ import java.io.OutputStream
 object Store {
     private const val NAME = "aalice_draw_prefs"
     private const val KEY_SERVER = "server_url"
+    private const val KEY_BRIDGE = "bridge_url"
     private const val KEY_PROMPT = "prompt"
     private const val KEY_PRESET = "preset"
 
@@ -20,6 +21,11 @@ object Store {
     fun server(ctx: Context): String = prefs(ctx).getString(KEY_SERVER, "") ?: ""
     fun setServer(ctx: Context, url: String) {
         prefs(ctx).edit().putString(KEY_SERVER, url.trim()).apply()
+    }
+
+    fun bridge(ctx: Context): String = prefs(ctx).getString(KEY_BRIDGE, "") ?: ""
+    fun setBridge(ctx: Context, url: String) {
+        prefs(ctx).edit().putString(KEY_BRIDGE, url.trim()).apply()
     }
 
     fun prompt(ctx: Context): String = prefs(ctx).getString(KEY_PROMPT, "") ?: ""
