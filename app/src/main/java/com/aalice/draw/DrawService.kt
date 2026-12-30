@@ -111,25 +111,27 @@ class DrawService : Service() {
     }
 
     private fun notifyDone(server: String, imagePath: String?) {
-        val base = resultNotification("画图完成", "点开查看并保存")
+        val pi = PendingIntent.getActivity(
+            this, 1, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         if (imagePath != null) {
             try {
                 val bytes = Api.fetchImage(server, imagePath)
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                val big = NotificationCompat.BigPictureStyle(base).bigPicture(bmp)
-                manager.notify(2, NotificationCompat.Builder(this, CHANNEL_ID)
+                val builder = NotificationCompat.Builder(this, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
                     .setContentTitle("画图完成")
                     .setContentText("点开查看并保存")
-                    .setContentIntent(base.contentIntent)
+                    .setContentIntent(pi)
                     .setAutoCancel(true)
-                    .setStyle(big)
-                    .build())
+                builder.setStyle(NotificationCompat.BigPictureStyle(builder).bigPicture(bmp))
+                manager.notify(2, builder.build())
                 return
             } catch (_: Exception) {
             }
         }
-        manager.notify(2, base)
+        manager.notify(2, resultNotification("画图完成", "点开查看并保存"))
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
