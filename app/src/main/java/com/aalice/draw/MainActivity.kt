@@ -442,6 +442,10 @@ fun MainScreen() {
                     onPower = { on ->
                         bridgeAction { Api.cloudPower(Api.normalizeBase(bridge), on) }
                     },
+                    onQuickSpec = { spec ->
+                        gpuSpec = spec
+                        bridgeAction { Api.cloudGpu(Api.normalizeBase(bridge), spec) }
+                    },
                     onGpu = { bridgeAction { Api.cloudGpu(Api.normalizeBase(bridge), gpuSpec) } },
                     onLink = {
                         bridgeAction {
@@ -717,6 +721,7 @@ fun CloudTab(
     onRefresh: () -> Unit,
     onSignin: () -> Unit,
     onPower: (Boolean) -> Unit,
+    onQuickSpec: (String) -> Unit,
     onGpu: () -> Unit,
     onLink: () -> Unit,
     onOpenWeb: () -> Unit,
@@ -739,41 +744,13 @@ fun CloudTab(
             }
         }
 
-        // 电脑桥接地址
-        SectionTitle("电脑桥接地址")
-        OutlinedTextField(
-            value = bridgeDraft, onValueChange = onBridgeDraft,
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("http://192.168.1.6:8899") },
-            label = { Text("本机桥接服务地址") },
-        )
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                when {
-                    cloud != null -> "● 桥接已自动连接"
-                    cloudBusy -> "◌ 正在连接桥接服务…"
-                    else -> "○ 桥接未连接"
-                },
-                fontSize = 11.sp,
-                color = if (cloud != null) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            )
-            TextButton(onClick = onRefresh, enabled = !cloudBusy) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("刷新状态", fontSize = 12.sp)
-            }
-        }
-
-        // 状态 + 开关机
+        // ---------- 状态（只读） ----------
         SectionTitle("云算力状态")
         val st = cloud?.container ?: "未知"
         val running = st.equals("Running", ignoreCase = true)
         val phase = cloud?.phase.orEmpty()
+        val prices = cloud?.specPrices ?: emptyMap()
+        val busyAction = phase.isNotBlank()
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -795,15 +772,44 @@ fun CloudTab(
                         else MaterialTheme.colorScheme.onSurface,
                     )
                 }
+                val curSpec = cloud?.currentSpec.orEmpty()
+                val curPrice = cloud?.currentPrice
+                StatusLine(
+                    "当前规格",
+                    when {
+                        curSpec.isBlank() -> "—"
+                        curPrice != null -> "$curSpec · %.2f 机时/小时".format(curPrice)
+                        else -> curSpec
+                    },
+                )
                 StatusLine("剩余机时", if (cloud?.remainingHours != null) "%.4f 小时".format(cloud.remainingHours) else "—")
                 StatusLine("签到状态", cloud?.signinText?.ifBlank { "—" } ?: "—")
                 val availableGpu = cloud?.specStock
                     ?.filter { (name, inv) -> inv == "SUFFICIENT" && !name.contains("核") }
                     ?.keys?.sorted()?.joinToString("、")
                 StatusLine("可用 GPU", if (availableGpu.isNullOrBlank()) "—" else availableGpu)
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                if (phase.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when {
+                            cloud != null -> "● 桥接已自动连接"
+                            cloudBusy -> "◌ 正在连接桥接服务…"
+                            else -> "○ 桥接未连接"
+                        },
+                        fontSize = 11.sp,
+                        color = if (cloud != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    )
+                    TextButton(onClick = onRefresh, enabled = !cloudBusy) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("刷新状态", fontSize = 12.sp)
+                    }
+                }
+                if (busyAction) {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                         Row(
                             Modifier.fillMaxWidth().padding(10.dp),
@@ -816,6 +822,28 @@ fun CloudTab(
                                 Text("容器启动通常需 30~180 秒，请留在本页等待", fontSize = 11.sp)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        OutlinedButton(onClick = onSignin, enabled = !cloudBusy, modifier = Modifier.fillMaxWidth()) {
+            Text("签到领机时")
+        }
+
+        // ---------- 启动 / 关机（与设置分开） ----------
+        SectionTitle("启动 / 关机")
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (busyAction) {
+                    Row(
+                        Modifier.fillMaxWidth().height(48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("$phase · 已等待 ${cloud?.elapsed ?: 0} 秒", fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Button(
@@ -835,56 +863,96 @@ fun CloudTab(
                         )
                     }
                     Text(
-                        "开机约 30~180 秒，运行中按秒扣机时；关机即停止计费。",
+                        "开机按当前规格「${curSpec.ifBlank { "未知" }}」启动，约 30~180 秒；运行中按秒扣机时，空闲约 60 秒自动回收。",
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                     )
                 }
             }
         }
 
-        OutlinedButton(onClick = onSignin, enabled = !cloudBusy, modifier = Modifier.fillMaxWidth()) {
-            Text("签到领机时")
-        }
-
-        // GPU 切换
-        SectionTitle("切换 GPU")
+        // ---------- 设置 · 算力规格 ----------
+        SectionTitle("设置 · 算力规格")
         val allSpecs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
         // CPU 规格只显示最小的前三个，GPU 规格全部保留
         val specs = allSpecs.filter { it.contains("核") }.take(3) +
             allSpecs.filter { !it.contains("核") }
         val stock = cloud?.specStock ?: emptyMap()
-        Text(
-            "✓ 有货   × 缺货（缺货不可选；库存实时变化，刷新状态可更新）",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-        )
-        specs.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (s in row) {
-                    val inv = stock[s]
-                    val available = inv != "OUT_OF_STOCK"
-                    FilterChip(
-                        selected = gpuSpec == s,
-                        enabled = available,
-                        onClick = { onGpuSpec(s) },
-                        label = {
-                            Text(
-                                if (inv == null) s else "$s ${if (available) "✓" else "×"}",
-                                fontSize = 11.sp,
-                            )
-                        },
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("一键切换", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onQuickSpec("1核2G") },
+                        enabled = !busyAction && !cloudBusy && stock["1核2G"] != "OUT_OF_STOCK",
                         modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            "CPU 1核2G" + (prices["1核2G"]?.let { " · %.2f/h".format(it) } ?: ""),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onQuickSpec("T4") },
+                        enabled = !busyAction && !cloudBusy && stock["T4"] != "OUT_OF_STOCK",
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            "GPU T4" + (prices["T4"]?.let { " · %.2f/h".format(it) } ?: ""),
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+                Text(
+                    "切换规格会重启容器（约 10~30 秒）；CPU 模式只适合轻量任务，Aaalice 出图需 GPU。",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                Text("更多规格（✓ 有货   × 缺货）", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                specs.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (s in row) {
+                            val inv = stock[s]
+                            val available = inv != "OUT_OF_STOCK"
+                            FilterChip(
+                                selected = gpuSpec == s,
+                                enabled = available && !busyAction,
+                                onClick = { onGpuSpec(s) },
+                                label = {
+                                    Text(
+                                        if (inv == null) s else "$s ${if (available) "✓" else "×"}",
+                                        fontSize = 11.sp,
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onGpu,
+                    enabled = !cloudBusy && !busyAction && stock[gpuSpec] != "OUT_OF_STOCK",
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "应用 $gpuSpec" +
+                            (prices[gpuSpec]?.let { "（%.2f 机时/小时）".format(it) } ?: "") +
+                            "，会重启容器",
+                        fontSize = 12.sp,
                     )
                 }
             }
         }
-        OutlinedButton(onClick = onGpu, enabled = !cloudBusy, modifier = Modifier.fillMaxWidth()) {
-            Text("切换到 $gpuSpec（会重启容器）")
-        }
 
-        // 服务器地址
-        SectionTitle("画图服务器地址")
+        // ---------- 设置 · 连接地址 ----------
+        SectionTitle("设置 · 连接地址")
+        OutlinedTextField(
+            value = bridgeDraft, onValueChange = onBridgeDraft,
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            placeholder = { Text("http://192.168.1.6:8899") },
+            label = { Text("本机桥接服务地址") },
+        )
         OutlinedTextField(
             value = serverDraft, onValueChange = onServerDraft,
             modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -892,7 +960,7 @@ fun CloudTab(
             label = { Text("容器 8199 端口分享链接") },
         )
         Text(
-            connMsg.ifBlank { "点「测试并保存」验证连通；也可由下方按钮自动获取" },
+            connMsg.ifBlank { "点「测试并保存」验证连通；也可点「自动获取」" },
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
         )

@@ -155,6 +155,9 @@ object Api {
         val rewardHours: Double? = null,
         val specs: List<String> = emptyList(),
         val specStock: Map<String, String> = emptyMap(),
+        val specPrices: Map<String, Double> = emptyMap(),
+        val currentSpec: String = "",
+        val currentPrice: Double? = null,
         val phase: String = "",
         val elapsed: Int = 0,
         val lastAction: String = "",
@@ -184,11 +187,22 @@ object Api {
                 stock[k] = stockObj.optString(k, "UNKNOWN")
             }
         }
+        val prices = mutableMapOf<String, Double>()
+        val priceObj = o.optJSONObject("spec_prices")
+        if (priceObj != null) {
+            val keys = priceObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                prices[k] = priceObj.optDouble(k, 0.0)
+            }
+        }
         val hours = if (o.isNull("remaining_hours")) null else o.getDouble("remaining_hours")
         val reward = if (o.isNull("reward_hours")) null else o.getDouble("reward_hours")
+        val curPrice = if (o.isNull("current_price")) null else o.getDouble("current_price")
         return CloudStatus(
             o.optString("container", "未知"), hours,
             o.optString("signin_text", ""), reward, specs, stock,
+            prices, o.optString("current_spec", ""), curPrice,
             o.optString("phase", ""), o.optInt("elapsed", 0),
             o.optString("last_action", ""), o.optString("last_note", ""),
             o.optString("last_error", ""),
