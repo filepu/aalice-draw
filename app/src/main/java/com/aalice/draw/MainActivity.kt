@@ -537,7 +537,6 @@ fun MainScreen() {
                     busy = busy, progress = progress, error = error,
                     result = result, onResult = { result = it },
                     onDraw = { startDraw() },
-                    onReloadInfo = { loadInfo() },
                 )
                 else -> {
                 CloudTab(
@@ -591,7 +590,6 @@ fun DrawTab(
     busy: Boolean, progress: String, error: String,
     result: Pair<Bitmap, String>?, onResult: (Pair<Bitmap, String>?) -> Unit,
     onDraw: () -> Unit,
-    onReloadInfo: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -735,19 +733,11 @@ fun DrawTab(
                     )
                 }
 
-                val loras = info?.loras ?: emptyList()
+                // 容器未连接时用内置 LoRA 列表，不依赖探测容器
+                val loras = info?.loras?.takeIf { it.isNotEmpty() }
+                    ?: listOf("Neuro-Sama.safetensors", "Neuro-sama_evil_neuro_vtuber_epoch_10.safetensors")
                 SectionTitle("LoRA")
-                if (loras.isEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "未加载",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                        )
-                        TextButton(onClick = onReloadInfo) { Text("重试", fontSize = 12.sp) }
-                    }
-                } else {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (name in loras) {
                             val selected = loraStrength.containsKey(name)
                             Card(
@@ -791,7 +781,6 @@ fun DrawTab(
                             }
                         }
                     }
-                }
             }
         }
 
