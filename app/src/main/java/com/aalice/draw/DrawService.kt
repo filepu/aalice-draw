@@ -89,7 +89,7 @@ class DrawService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Aaalice 画图")
+            .setContentTitle("星绘")
             .setContentText(text)
             .setContentIntent(pi)
             .setOngoing(true)
