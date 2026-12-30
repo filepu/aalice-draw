@@ -30,6 +30,7 @@ object Api {
         val state: String,
         val images: List<Pair<String, String>> = emptyList(),
         val detail: String = "",
+        val texts: List<String> = emptyList(),
     )
 
     fun normalizeBase(raw: String): String {
@@ -96,6 +97,7 @@ object Api {
         seed: Long?,
         width: Int,
         height: Int,
+        imageUrl: String = "",
     ): DrawResult {
         val body = JSONObject().apply {
             put("prompt", prompt)
@@ -108,6 +110,7 @@ object Api {
                 }
             })
             if (seed != null) put("seed", seed) else put("seed", "random")
+            if (imageUrl.isNotBlank()) put("image_url", imageUrl)
             put("width", width)
             put("height", height)
         }
@@ -125,7 +128,10 @@ object Api {
             val im = arr.getJSONObject(i)
             imgs.add(im.getString("url") to im.optString("name", "image.png"))
         }
-        return Status(state, imgs, o.optString("detail", ""))
+        val texts = mutableListOf<String>()
+        val ta = o.optJSONArray("texts") ?: JSONArray()
+        for (i in 0 until ta.length()) texts.add(ta.optString(i))
+        return Status(state, imgs, o.optString("detail", ""), texts)
     }
 
     fun pickerConfirm(base: String): Int {

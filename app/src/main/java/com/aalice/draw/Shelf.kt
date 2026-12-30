@@ -678,3 +678,96 @@ fun ModelDetail(
         }
     }
 }
+
+// 反推用：从桥接图片路径里取回 Civitai 原始图片地址
+fun originalImageUrl(path: String): String {
+    if (path.startsWith("http")) return path
+    return try {
+        android.net.Uri.parse(path).getQueryParameter("u") ?: ""
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+// App 图片库选图：自选图片 + Civitai 图片流，点选即返回
+@Composable
+fun AppImagePicker(
+    bridge: String,
+    onPick: (Api.CivImage) -> Unit,
+    onClose: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
+    var nextCursor by remember { mutableStateOf("") }
+    var hasMore by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+
+    fun load(cur: String, append: Boolean) {
+        if (loading) return
+        loading = true
+        scope.launch {
+            try {
+                val (list, next) = withContext(Dispatchers.IO) { Api.civImages(bridge, cur) }
+                items = if (append) items + list.filter { n -> items.none { it.id == n.id } } else list
+                nextCursor = next
+                hasMore = next.isNotBlank()
+            } catch (_: Exception) {
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    LaunchedEffect(bridge) {
+        if (bridge.isBlank()) return@LaunchedEffect
+        try {
+            val f = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
+            if (f.images.isNotEmpty()) items = f.images
+        } catch (_: Exception) {
+        }
+        load("", true)
+    }
+
+    val atEnd by remember {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+        }
+    }
+    LaunchedEffect(atEnd, hasMore, loading) {
+        if (atEnd && hasMore && !loading) load(nextCursor, true)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            }
+            Text("选择图片", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(3),
+            contentPadding = PaddingValues(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(items, key = { "pk${it.id}" }) { i ->
+                ImageCard(bridge, i, false, onClick = { onPick(i) }, onLong = {})
+            }
+            if (loading || hasMore) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                }
+            }
+        }
+    }
+}

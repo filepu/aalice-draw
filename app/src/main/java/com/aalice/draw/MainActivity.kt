@@ -129,6 +129,7 @@ fun MainScreen() {
     var width by remember { mutableStateOf(Store.width(ctx)) }
     var height by remember { mutableStateOf(Store.height(ctx)) }
     var showAdvanced by remember { mutableStateOf(Store.showAdvanced(ctx)) }
+    var taggerImage by remember { mutableStateOf("") }
 
     var busy by remember { mutableStateOf(false) }
     var pollJob by remember { mutableStateOf<Job?>(null) }
@@ -345,7 +346,13 @@ fun MainScreen() {
 
     fun startDraw() {
         if (busy) return
-        if (prompt.isBlank()) {
+        val isTagger = features.contains("图像反推")
+        val taggerUrl = if (isTagger) originalImageUrl(taggerImage) else ""
+        if (isTagger && taggerUrl.isBlank()) {
+            error = "请选择反推图片"
+            return
+        }
+        if (prompt.isBlank() && !isTagger) {
             error = "请输入提示词"
             return
         }
@@ -403,6 +410,7 @@ fun MainScreen() {
                         base, prompt.trim(), negative.trim(),
                         preset, features.toList(), loras,
                         seedText.toLongOrNull(), width, height,
+                        imageUrl = taggerUrl,
                     )
                 }
                 progress = "画图中"
@@ -424,6 +432,12 @@ fun MainScreen() {
                                 val bytes = withContext(Dispatchers.IO) { Api.fetchImage(base, path) }
                                 result = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) to name
                                 progress = "完成"
+                            } else if (st.texts.isNotEmpty()) {
+                                val tags = st.texts.joinToString(", ").trim()
+                                prompt = tags
+                                Store.setPrompt(ctx, tags)
+                                progress = "完成"
+                                Toast.makeText(ctx, "已填入提示词", Toast.LENGTH_SHORT).show()
                             } else {
                                 error = "无图片"
                             }
@@ -574,6 +588,7 @@ fun MainScreen() {
                     },
                 )
                 2 -> DrawTab(
+                    bridge = bridge,
                     prompt = prompt, onPrompt = { prompt = it; Store.setPrompt(ctx, it) },
                     negative = negative, onNegative = { negative = it; Store.setNegative(ctx, it) },
                     preset = preset, onPreset = { preset = it; Store.setPreset(ctx, it) },
@@ -581,6 +596,7 @@ fun MainScreen() {
                     features = features, onFeatures = { features = it; Store.setFeatures(ctx, it) },
                     loraStrength = loraStrength, onLoraStrength = { loraStrength = it; Store.setLoraStrength(ctx, it) },
                     loraOptions = shelfLoras,
+                    taggerImage = taggerImage, onTaggerImage = { taggerImage = it },
                     seedText = seedText, onSeedText = { seedText = it; Store.setSeed(ctx, it) },
                     width = width, onWidth = { width = it; Store.setWidth(ctx, it) },
                     height = height, onHeight = { height = it; Store.setHeight(ctx, it) },
@@ -628,6 +644,7 @@ fun MainScreen() {
 
 @Composable
 fun DrawTab(
+    bridge: String,
     prompt: String, onPrompt: (String) -> Unit,
     negative: String, onNegative: (String) -> Unit,
     preset: String, onPreset: (String) -> Unit,
@@ -635,6 +652,7 @@ fun DrawTab(
     features: Set<String>, onFeatures: (Set<String>) -> Unit,
     loraStrength: Map<String, Float>, onLoraStrength: (Map<String, Float>) -> Unit,
     loraOptions: List<ShelfLora>,
+    taggerImage: String, onTaggerImage: (String) -> Unit,
     seedText: String, onSeedText: (String) -> Unit,
     width: Int, onWidth: (Int) -> Unit,
     height: Int, onHeight: (Int) -> Unit,
@@ -645,6 +663,16 @@ fun DrawTab(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    var pickerOpen by remember { mutableStateOf(false) }
+    if (pickerOpen) {
+        androidx.activity.compose.BackHandler { pickerOpen = false }
+        AppImagePicker(
+            bridge = bridge,
+            onPick = { onTaggerImage(it.url); pickerOpen = false },
+            onClose = { pickerOpen = false },
+        )
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -733,6 +761,24 @@ fun DrawTab(
                         modifier = Modifier.weight(1f),
                         enabled = !busy,
                     )
+                }
+            }
+        }
+
+        if (features.contains("图像反推")) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "反推图片",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                )
+                Spacer(Modifier.width(8.dp))
+                if (taggerImage.isNotBlank()) {
+                    CivImage(bridge, taggerImage, Modifier.size(52.dp), ContentScale.Crop)
+                    Spacer(Modifier.width(8.dp))
+                }
+                TextButton(onClick = { pickerOpen = true }, enabled = !busy) {
+                    Text(if (taggerImage.isBlank()) "选择图片" else "换一张", fontSize = 12.sp)
                 }
             }
         }
