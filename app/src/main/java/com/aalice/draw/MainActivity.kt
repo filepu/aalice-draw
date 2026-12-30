@@ -266,7 +266,7 @@ fun MainScreen() {
             TopAppBar(
                 title = {
                     Column {
-                        Text("Aaalice 画图", fontWeight = FontWeight.Bold)
+                        Text("星绘", fontWeight = FontWeight.Bold)
                         Text(
                             if (tab == 0) (if (busy) progress else (connMsg.ifBlank { "v1.7 · 手机端" }))
                             else "云算力与连接设置",
