@@ -310,19 +310,23 @@ object Api {
         )
     }
 
-    fun civModels(bridge: String, q: String, types: String, page: Int): Pair<List<CivModel>, Boolean> {
-        val params = mutableListOf("page=$page", "sort=Most Downloaded")
+    fun civModels(bridge: String, q: String, types: String, cursor: String): Pair<List<CivModel>, String> {
+        val params = mutableListOf("sort=Most Downloaded")
         if (q.isNotBlank()) params.add("q=" + java.net.URLEncoder.encode(q.trim(), "UTF-8"))
         if (types.isNotBlank()) params.add("types=" + types)
+        if (cursor.isNotBlank()) params.add("cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
         val o = civObj(bridge, "/civitai/models?" + params.joinToString("&"))
         val items = mutableListOf<CivModel>()
         val arr = o.optJSONArray("items") ?: JSONArray()
         for (i in 0 until arr.length()) items.add(civModel(arr.optJSONObject(i) ?: JSONObject()))
-        return items to o.optBoolean("hasMore")
+        return items to o.optString("nextCursor")
     }
 
-    fun civImages(bridge: String, page: Int): Pair<List<CivImage>, Boolean> {
-        val o = civObj(bridge, "/civitai/images?sort=Most%20Reactions&page=$page")
+    fun civImages(bridge: String, cursor: String): Pair<List<CivImage>, String> {
+        val url = if (cursor.isNotBlank())
+            "/civitai/images?sort=Most%20Reactions&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")
+        else "/civitai/images?sort=Most%20Reactions"
+        val o = civObj(bridge, url)
         val items = mutableListOf<CivImage>()
         val arr = o.optJSONArray("items") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -330,7 +334,7 @@ object Api {
             items.add(CivImage(x.optLong("id"), x.optString("url"),
                 x.optString("prompt"), x.optLong("modelId")))
         }
-        return items to o.optBoolean("hasMore")
+        return items to o.optString("nextCursor")
     }
 
     fun civFavorites(bridge: String): CivFavorites {

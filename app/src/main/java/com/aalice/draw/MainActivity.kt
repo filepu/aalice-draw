@@ -285,7 +285,7 @@ fun MainScreen() {
     LaunchedEffect(Unit) {
         if (!bridgeAutoTried) {
             bridgeAutoTried = true
-            val savedBridge = Store.bridge(ctx).ifBlank { "http://192.168.1.6:8899" }
+            val savedBridge = Store.bridge(ctx)
             refreshCloud(savedBridge, silent = true)
             val savedServer = Store.server(ctx)
             if (savedServer.isNotBlank()) {
@@ -458,7 +458,7 @@ fun MainScreen() {
         Column(modifier = Modifier.fillMaxSize().padding(pad)) {
             if (tab == 0) {
                 ShelfScreen(
-                    bridge = bridge.ifBlank { "http://192.168.1.6:8899" },
+                    bridge = bridge,
                     onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
                     onOpenDraw = {
                         tab = 1
@@ -906,7 +906,7 @@ fun CloudTab(
             OutlinedTextField(
                 value = bridgeDraft, onValueChange = onBridgeDraft,
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("http://192.168.1.6:8899") },
+                placeholder = { Text("http://电脑IP:8899") },
                 label = { Text("桥接") },
             )
             OutlinedTextField(

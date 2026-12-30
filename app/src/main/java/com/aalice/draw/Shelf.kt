@@ -147,12 +147,27 @@ fun ShelfScreen(
     var favModels by remember { mutableStateOf<List<Api.CivModel>>(emptyList()) }
     var favImages by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
     var favKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var page by remember { mutableStateOf(1) }
+    var nextCursor by remember { mutableStateOf("") }
     var hasMore by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var detail by remember { mutableStateOf<Api.CivModel?>(null) }
     var bigImage by remember { mutableStateOf<Api.CivImage?>(null) }
+
+    // 返回键：详情/大图优先退出内层页面，不退出 App
+    androidx.activity.compose.BackHandler(
+        enabled = detail != null || bigImage != null ||
+            section != 0 || query.isNotBlank() || types.isNotBlank()
+    ) {
+        if (detail != null || bigImage != null) {
+            detail = null
+            bigImage = null
+        } else {
+            section = 0
+            query = ""
+            types = ""
+        }
+    }
 
     fun loadFavs() {
         scope.launch {
@@ -167,18 +182,18 @@ fun ShelfScreen(
         }
     }
 
-    fun loadModels(p: Int, append: Boolean) {
+    fun loadModels(cur: String, append: Boolean) {
         if (loading) return
         loading = true
         error = ""
         scope.launch {
             try {
-                val (items, more) = withContext(Dispatchers.IO) {
-                    Api.civModels(bridge, query, types, p)
+                val (items, next) = withContext(Dispatchers.IO) {
+                    Api.civModels(bridge, query, types, cur)
                 }
                 models = if (append) models + items else items
-                page = p
-                hasMore = more
+                nextCursor = next
+                hasMore = next.isNotBlank()
             } catch (e: Exception) {
                 error = e.message?.take(80) ?: "失败"
             } finally {
@@ -187,16 +202,16 @@ fun ShelfScreen(
         }
     }
 
-    fun loadImages(p: Int, append: Boolean) {
+    fun loadImages(cur: String, append: Boolean) {
         if (loading) return
         loading = true
         error = ""
         scope.launch {
             try {
-                val (items, more) = withContext(Dispatchers.IO) { Api.civImages(bridge, p) }
+                val (items, next) = withContext(Dispatchers.IO) { Api.civImages(bridge, cur) }
                 images = if (append) images + items else items
-                page = p
-                hasMore = more
+                nextCursor = next
+                hasMore = next.isNotBlank()
             } catch (e: Exception) {
                 error = e.message?.take(80) ?: "失败"
             } finally {
@@ -208,9 +223,10 @@ fun ShelfScreen(
     LaunchedEffect(section, query, types, bridge) {
         if (bridge.isBlank()) return@LaunchedEffect
         loadFavs()
+        nextCursor = ""
         when (section) {
-            0 -> loadModels(1, false)
-            1 -> loadImages(1, false)
+            0 -> loadModels("", false)
+            1 -> loadImages("", false)
         }
     }
 
@@ -330,7 +346,7 @@ fun ShelfScreen(
                 }
                 if (hasMore && !loading) {
                     item {
-                        Button(onClick = { loadModels(page + 1, true) }) { Text("更多") }
+                        Button(onClick = { loadModels(nextCursor, true) }) { Text("更多") }
                     }
                 }
             }
@@ -347,7 +363,7 @@ fun ShelfScreen(
                 }
                 if (hasMore && !loading) {
                     item {
-                        Button(onClick = { loadImages(page + 1, true) }) { Text("更多") }
+                        Button(onClick = { loadImages(nextCursor, true) }) { Text("更多") }
                     }
                 }
             }
