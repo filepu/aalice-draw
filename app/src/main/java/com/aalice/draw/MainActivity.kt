@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -107,7 +108,9 @@ fun MainScreen() {
     var cloudBusy by remember { mutableStateOf(false) }
     var cloudPollJob by remember { mutableStateOf<Job?>(null) }
     var bridgeAutoTried by remember { mutableStateOf(false) }
-    var gpuSpec by remember { mutableStateOf("T4") }
+    var targetSpec by remember { mutableStateOf("") }
+    var specTouched by remember { mutableStateOf(false) }
+    var showAddress by remember { mutableStateOf(false) }
 
     var prompt by remember { mutableStateOf(Store.prompt(ctx)) }
     var negative by remember { mutableStateOf("") }
@@ -150,10 +153,13 @@ fun MainScreen() {
 
     fun applyCloud(st: Api.CloudStatus) {
         cloud = st
-        if (st.specStock[gpuSpec] == "OUT_OF_STOCK") {
-            st.specStock
+        if (!specTouched && st.currentSpec.isNotBlank() && st.specStock[st.currentSpec] != "OUT_OF_STOCK") {
+            targetSpec = st.currentSpec
+        }
+        if (targetSpec.isBlank() || st.specStock[targetSpec] == "OUT_OF_STOCK") {
+            targetSpec = st.specStock
                 .filter { (k, v) -> v == "SUFFICIENT" && !k.contains("核") }
-                .keys.firstOrNull()?.let { gpuSpec = it }
+                .keys.firstOrNull() ?: st.currentSpec.ifBlank { "T4" }
         }
     }
 
@@ -215,6 +221,42 @@ fun MainScreen() {
         }
     }
 
+    /** 关机状态下开机：先应用选中规格，再启动容器。 */
+    fun bootWithSpec(spec: String) {
+        if (cloudBusy || bridge.isBlank()) {
+            if (bridge.isBlank()) cloudMsg = "桥接未连接"
+            return
+        }
+        val base = Api.normalizeBase(bridge)
+        val cur = cloud?.currentSpec.orEmpty()
+        cloudBusy = true
+        cloudMsg = ""
+        scope.launch {
+            try {
+                if (cur.isNotBlank() && cur != spec) {
+                    withContext(Dispatchers.IO) { Api.cloudGpu(base, spec) }
+                    var ticks = 0
+                    while (isActive) {
+                        delay(3000)
+                        val s = withContext(Dispatchers.IO) { Api.cloudStatus(base) }
+                        applyCloud(s)
+                        if (s.phase.isBlank()) break
+                        ticks++
+                        if (ticks > 60) throw RuntimeException("切换超时")
+                    }
+                }
+                withContext(Dispatchers.IO) { Api.cloudPower(base, true) }
+                val st = withContext(Dispatchers.IO) { Api.cloudStatus(base) }
+                applyCloud(st)
+                pollBridgeUntilIdle(base)
+            } catch (e: Exception) {
+                cloudMsg = "失败：${e.message?.take(80)}"
+            } finally {
+                cloudBusy = false
+            }
+        }
+    }
+
     fun refreshCloud(url: String = bridgeDraft, silent: Boolean = false) {
         if (url.isBlank()) {
             cloudMsg = "未填桥接地址"
@@ -229,7 +271,7 @@ fun MainScreen() {
                 bridge = normalized
                 Store.setBridge(ctx, normalized)
                 bridgeDraft = normalized
-                cloudMsg = if (st.phase.isNotBlank()) "${st.phase} · ${st.elapsed}s" else ""
+                cloudMsg = ""
                 if (st.phase.isNotBlank()) pollBridgeUntilIdle(normalized)
             } catch (e: Exception) {
                 if (!silent) cloudMsg = "失败：${e.message?.take(60)}"
@@ -267,6 +309,7 @@ fun MainScreen() {
         }
         if (server.isBlank()) {
             tab = 1
+            showAddress = true
             return
         }
         error = ""
@@ -335,6 +378,7 @@ fun MainScreen() {
         if (server.isBlank()) {
             Toast.makeText(ctx, "未设置地址", Toast.LENGTH_SHORT).show()
             tab = 1
+            showAddress = true
         } else {
             ctx.startActivity(Intent(ctx, WebViewActivity::class.java).putExtra("url", server))
         }
@@ -368,8 +412,12 @@ fun MainScreen() {
                     IconButton(onClick = { openWeb() }) {
                         Icon(Icons.Filled.Public, contentDescription = "网页")
                     }
-                    IconButton(onClick = { tab = 1 }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "云服务")
+                    IconButton(onClick = {
+                        tab = 1
+                        showAddress = true
+                        if (cloud == null) refreshCloud(bridgeDraft, silent = true)
+                    }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "地址")
                     }
                 },
             )
@@ -409,7 +457,6 @@ fun MainScreen() {
                     showAdvanced = showAdvanced, onShowAdvanced = { showAdvanced = it },
                     busy = busy, progress = progress, error = error,
                     result = result, onResult = { result = it },
-                    onGoCloud = { tab = 1 },
                     onDraw = { startDraw() },
                 )
             } else {
@@ -418,17 +465,20 @@ fun MainScreen() {
                     connMsg = connMsg, checking = checking, onTestServer = { testConnection() },
                     bridgeDraft = bridgeDraft, onBridgeDraft = { bridgeDraft = it },
                     cloud = cloud, cloudMsg = cloudMsg, cloudBusy = cloudBusy,
-                    gpuSpec = gpuSpec, onGpuSpec = { gpuSpec = it },
+                    targetSpec = targetSpec, onTargetSpec = {
+                        specTouched = true
+                        targetSpec = it
+                    },
+                    showAddress = showAddress, onShowAddress = { showAddress = !showAddress },
                     onRefresh = { refreshCloud() },
                     onSignin = { bridgeAction { Api.cloudSignin(Api.normalizeBase(bridge)) } },
                     onPower = { on ->
-                        bridgeAction { Api.cloudPower(Api.normalizeBase(bridge), on) }
+                        if (on) bootWithSpec(targetSpec)
+                        else bridgeAction { Api.cloudPower(Api.normalizeBase(bridge), false) }
                     },
-                    onQuickSpec = { spec ->
-                        gpuSpec = spec
-                        bridgeAction { Api.cloudGpu(Api.normalizeBase(bridge), spec) }
+                    onSwitchSpec = {
+                        bridgeAction { Api.cloudGpu(Api.normalizeBase(bridge), targetSpec) }
                     },
-                    onGpu = { bridgeAction { Api.cloudGpu(Api.normalizeBase(bridge), gpuSpec) } },
                     onLink = {
                         bridgeAction {
                             val url = Api.cloudLink(Api.normalizeBase(bridge), 8199)
@@ -459,7 +509,6 @@ fun DrawTab(
     showAdvanced: Boolean, onShowAdvanced: (Boolean) -> Unit,
     busy: Boolean, progress: String, error: String,
     result: Pair<Bitmap, String>?, onResult: (Pair<Bitmap, String>?) -> Unit,
-    onGoCloud: () -> Unit,
     onDraw: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -672,12 +721,12 @@ fun CloudTab(
     connMsg: String, checking: Boolean, onTestServer: () -> Unit,
     bridgeDraft: String, onBridgeDraft: (String) -> Unit,
     cloud: Api.CloudStatus?, cloudMsg: String, cloudBusy: Boolean,
-    gpuSpec: String, onGpuSpec: (String) -> Unit,
+    targetSpec: String, onTargetSpec: (String) -> Unit,
+    showAddress: Boolean, onShowAddress: () -> Unit,
     onRefresh: () -> Unit,
     onSignin: () -> Unit,
     onPower: (Boolean) -> Unit,
-    onQuickSpec: (String) -> Unit,
-    onGpu: () -> Unit,
+    onSwitchSpec: () -> Unit,
     onLink: () -> Unit,
     onOpenWeb: () -> Unit,
 ) {
@@ -695,6 +744,9 @@ fun CloudTab(
         val busyAction = phase.isNotBlank()
         val curSpec = cloud?.currentSpec.orEmpty()
         val stock = cloud?.specStock ?: emptyMap()
+        val sameSpec = targetSpec == curSpec && curSpec.isNotBlank()
+        val targetLabel = targetSpec + (prices[targetSpec]?.let { " %.2f/h".format(it) } ?: "")
+        val signed = cloud?.signinText?.contains("已领取", ignoreCase = true) == true
 
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -727,126 +779,128 @@ fun CloudTab(
                     },
                 )
                 StatusLine("机时", if (cloud?.remainingHours != null) "%.4f".format(cloud.remainingHours) else "—")
-                StatusLine("签到", cloud?.signinText?.ifBlank { "—" } ?: "—")
-                val availableGpu = cloud?.specStock
-                    ?.filter { (name, inv) -> inv == "SUFFICIENT" && !name.contains("核") }
-                    ?.keys?.sorted()?.joinToString("、")
-                StatusLine("GPU", if (availableGpu.isNullOrBlank()) "—" else availableGpu)
                 StatusLine(
                     "桥接",
                     if (cloud != null) "● 已连" else if (cloudBusy) "◌ 连接中" else "○ 未连",
                 )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("签到", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                    TextButton(
+                        onClick = onSignin,
+                        enabled = !signed && cloud != null && !cloudBusy && !busyAction,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text(
+                            if (signed) "已领取" else "签到",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
                 if (busyAction) {
                     Text("$phase · ${cloud?.elapsed ?: 0}s", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onSignin, enabled = !cloudBusy, modifier = Modifier.weight(1f)) {
-                Text("签到")
-            }
-            Button(
-                onClick = { onPower(!running) },
-                enabled = cloud != null && !cloudBusy && !busyAction,
-                modifier = Modifier.weight(1f),
-                colors = if (running) ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ) else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+        Button(
+            onClick = { onPower(!running) },
+            enabled = cloud != null && !cloudBusy && !busyAction,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            colors = if (running) ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ) else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+        ) {
+            Icon(Icons.Filled.PowerSettingsNew, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (running) "关机" else if (sameSpec) "开机" else "开机 · $targetLabel",
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        if (running && !sameSpec) {
+            OutlinedButton(
+                onClick = onSwitchSpec,
+                enabled = !cloudBusy && !busyAction && stock[targetSpec] != "OUT_OF_STOCK",
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Icon(Icons.Filled.PowerSettingsNew, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(if (running) "关机" else "开机", fontWeight = FontWeight.Bold)
+                Text("切换到 $targetLabel", fontWeight = FontWeight.Bold)
             }
         }
 
         SectionTitle("规格")
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { onQuickSpec("1核2G") },
-                    enabled = !busyAction && !cloudBusy && stock["1核2G"] != "OUT_OF_STOCK",
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        "1核2G" + (prices["1核2G"]?.let { " · %.2f/h".format(it) } ?: ""),
-                        fontSize = 12.sp,
+        val allSpecs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
+        val specs = allSpecs.filter { it.contains("核") }.take(3) +
+            allSpecs.filter { !it.contains("核") }
+        specs.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (s in row) {
+                    val available = stock[s] != "OUT_OF_STOCK"
+                    FilterChip(
+                        selected = targetSpec == s,
+                        enabled = available && !busyAction,
+                        onClick = { onTargetSpec(s) },
+                        label = {
+                            Text(
+                                (if (curSpec == s) "● " else "") + s + (if (available) "" else " ×"),
+                                fontSize = 11.sp,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                OutlinedButton(
-                    onClick = { onQuickSpec("T4") },
-                    enabled = !busyAction && !cloudBusy && stock["T4"] != "OUT_OF_STOCK",
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        "T4" + (prices["T4"]?.let { " · %.2f/h".format(it) } ?: ""),
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-            val allSpecs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
-            val specs = allSpecs.filter { it.contains("核") }.take(3) +
-                allSpecs.filter { !it.contains("核") }
-            specs.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (s in row) {
-                        val inv = stock[s]
-                        val available = inv != "OUT_OF_STOCK"
-                        FilterChip(
-                            selected = gpuSpec == s,
-                            enabled = available && !busyAction,
-                            onClick = { onGpuSpec(s) },
-                            label = {
-                                Text(
-                                    if (inv == null) s else "$s ${if (available) "✓" else "×"}",
-                                    fontSize = 11.sp,
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-            OutlinedButton(
-                onClick = onGpu,
-                enabled = !cloudBusy && !busyAction && stock[gpuSpec] != "OUT_OF_STOCK",
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    "应用 $gpuSpec" + (prices[gpuSpec]?.let { " · %.2f/h".format(it) } ?: ""),
-                    fontSize = 12.sp,
-                )
             }
         }
 
-        SectionTitle("地址")
-        OutlinedTextField(
-            value = bridgeDraft, onValueChange = onBridgeDraft,
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("http://192.168.1.6:8899") },
-            label = { Text("桥接") },
-        )
-        OutlinedTextField(
-            value = serverDraft, onValueChange = onServerDraft,
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("https://xxxx.cloudstudio.run") },
-            label = { Text("服务器") },
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(onClick = onTestServer, enabled = !checking, modifier = Modifier.weight(1f)) {
-                Text(if (checking) "…" else "测试")
-            }
-            OutlinedButton(onClick = onLink, enabled = !cloudBusy) { Text("获取") }
-            OutlinedButton(onClick = onOpenWeb, enabled = serverDraft.isNotBlank()) { Text("网页") }
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onShowAddress)
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("地址", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Icon(
+                if (showAddress) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
         }
-        if (connMsg.isNotBlank()) {
-            Text(connMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+        if (showAddress) {
+            OutlinedTextField(
+                value = bridgeDraft, onValueChange = onBridgeDraft,
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("http://192.168.1.6:8899") },
+                label = { Text("桥接") },
+            )
+            OutlinedTextField(
+                value = serverDraft, onValueChange = onServerDraft,
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("https://xxxx.cloudstudio.run") },
+                label = { Text("服务器") },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = onTestServer, enabled = !checking, modifier = Modifier.weight(1f)) {
+                    Text(if (checking) "…" else "测试")
+                }
+                OutlinedButton(onClick = onLink, enabled = !cloudBusy) { Text("获取") }
+                OutlinedButton(onClick = onOpenWeb, enabled = serverDraft.isNotBlank()) { Text("网页") }
+            }
+            if (connMsg.isNotBlank()) {
+                Text(connMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+            }
         }
         if (cloudMsg.isNotBlank()) {
             Text(cloudMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }
 
