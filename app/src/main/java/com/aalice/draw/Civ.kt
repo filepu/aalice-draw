@@ -60,12 +60,14 @@ object Civ {
         }
     }
 
+    private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+
     /** 拉取模型列表；失败抛异常，由调用方回落缓存。 */
     fun fetchModels(query: String, types: String, cursor: String): Pair<List<Api.CivModel>, String> {
-        val p = mutableListOf("limit=20", "sort=Most Downloaded", "nsfw=false")
-        if (query.isNotBlank()) p.add("query=" + java.net.URLEncoder.encode(query.trim(), "UTF-8"))
-        if (types.isNotBlank()) p.add("types=" + types)
-        if (cursor.isNotBlank()) p.add("cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
+        val p = mutableListOf("limit=20", "sort=" + enc("Most Downloaded"), "nsfw=false")
+        if (query.isNotBlank()) p.add("query=" + enc(query.trim()))
+        if (types.isNotBlank()) p.add("types=" + enc(types))
+        if (cursor.isNotBlank()) p.add("cursor=" + enc(cursor))
         val o = getJson("$BASE/api/v1/models?" + p.joinToString("&"))
         val items = mutableListOf<Api.CivModel>()
         val arr = o.optJSONArray("items") ?: JSONArray()
@@ -117,8 +119,8 @@ object Civ {
 
     /** 拉取图片流；withMeta=true 才会返回生成参数。 */
     fun fetchImages(cursor: String): Pair<List<Api.CivImage>, String> {
-        val p = mutableListOf("limit=20", "sort=Most Reactions", "nsfw=false", "withMeta=true")
-        if (cursor.isNotBlank()) p.add("cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
+        val p = mutableListOf("limit=20", "sort=" + enc("Most Reactions"), "nsfw=false", "withMeta=true")
+        if (cursor.isNotBlank()) p.add("cursor=" + enc(cursor))
         val o = getJson("$BASE/api/v1/images?" + p.joinToString("&"))
         val items = mutableListOf<Api.CivImage>()
         val arr = o.optJSONArray("items") ?: JSONArray()
