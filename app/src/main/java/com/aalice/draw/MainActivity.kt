@@ -652,55 +652,6 @@ fun DrawTab(
             }
         }
 
-        val loras = info?.loras ?: emptyList()
-        if (loras.isNotEmpty()) {
-            SectionTitle("LoRA")
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (name in loras) {
-                    val selected = loraStrength.containsKey(name)
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (selected) MaterialTheme.colorScheme.surfaceVariant
-                            else MaterialTheme.colorScheme.surface,
-                        ),
-                    ) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        onLoraStrength(loraStrength.toMutableMap().apply {
-                                            if (selected) remove(name) else put(name, 0.85f)
-                                        })
-                                    },
-                                    label = { Text(name.substringAfterLast('/'), fontSize = 12.sp) },
-                                    enabled = !busy,
-                                )
-                                if (selected) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "%.2f".format(loraStrength[name] ?: 0.85f),
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            if (selected) {
-                                Slider(
-                                    value = loraStrength[name] ?: 0.85f,
-                                    onValueChange = {
-                                        onLoraStrength(loraStrength.toMutableMap().apply { put(name, it) })
-                                    },
-                                    valueRange = 0f..1.5f,
-                                    enabled = !busy,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         val featureList = info?.features ?: listOf("双采样", "潜空间放大", "脸部细化", "SeedVR2", "图像反推")
         featureList.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -737,6 +688,22 @@ fun DrawTab(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("种子") }, enabled = !busy,
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((w, h, label) in listOf(
+                        Triple(1024, 1024, "1:1"),
+                        Triple(832, 1216, "竖"),
+                        Triple(1216, 832, "横"),
+                        Triple(768, 1344, "2:3"),
+                    )) {
+                        FilterChip(
+                            selected = width == w && height == h,
+                            onClick = { onWidth(w); onHeight(h) },
+                            label = { Text(label, fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                            enabled = !busy,
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = width.toString(),
@@ -748,6 +715,55 @@ fun DrawTab(
                         onValueChange = { onHeight(it.toIntOrNull() ?: 1536) },
                         modifier = Modifier.weight(1f), label = { Text("高") }, enabled = !busy,
                     )
+                }
+
+                val loras = info?.loras ?: emptyList()
+                if (loras.isNotEmpty()) {
+                    SectionTitle("LoRA")
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (name in loras) {
+                            val selected = loraStrength.containsKey(name)
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (selected) MaterialTheme.colorScheme.surfaceVariant
+                                    else MaterialTheme.colorScheme.surface,
+                                ),
+                            ) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                onLoraStrength(loraStrength.toMutableMap().apply {
+                                                    if (selected) remove(name) else put(name, 0.85f)
+                                                })
+                                            },
+                                            label = { Text(name.substringAfterLast('/'), fontSize = 12.sp) },
+                                            enabled = !busy,
+                                        )
+                                        if (selected) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                "%.2f".format(loraStrength[name] ?: 0.85f),
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                    if (selected) {
+                                        Slider(
+                                            value = loraStrength[name] ?: 0.85f,
+                                            onValueChange = {
+                                                onLoraStrength(loraStrength.toMutableMap().apply { put(name, it) })
+                                            },
+                                            valueRange = 0f..1.5f,
+                                            enabled = !busy,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
