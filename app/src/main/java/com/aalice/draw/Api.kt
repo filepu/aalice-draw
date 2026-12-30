@@ -146,6 +146,7 @@ object Api {
         val signinText: String = "",
         val rewardHours: Double? = null,
         val specs: List<String> = emptyList(),
+        val specStock: Map<String, String> = emptyMap(),
     )
 
     private fun bridgeCall(base: String, path: String, body: String? = null): JSONObject {
@@ -161,11 +162,20 @@ object Api {
         val specs = mutableListOf<String>()
         val arr = o.optJSONArray("specs") ?: JSONArray()
         for (i in 0 until arr.length()) specs.add(arr.getString(i))
+        val stock = mutableMapOf<String, String>()
+        val stockObj = o.optJSONObject("spec_stock")
+        if (stockObj != null) {
+            val keys = stockObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                stock[k] = stockObj.optString(k, "UNKNOWN")
+            }
+        }
         val hours = if (o.isNull("remaining_hours")) null else o.getDouble("remaining_hours")
         val reward = if (o.isNull("reward_hours")) null else o.getDouble("reward_hours")
         return CloudStatus(
             o.optString("container", "未知"), hours,
-            o.optString("signin_text", ""), reward, specs,
+            o.optString("signin_text", ""), reward, specs, stock,
         )
     }
 

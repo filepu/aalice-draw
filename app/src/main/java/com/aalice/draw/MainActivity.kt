@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
@@ -44,12 +46,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -179,6 +181,11 @@ fun MainScreen() {
                 bridge = normalized
                 Store.setBridge(ctx, normalized)
                 bridgeDraft = normalized
+                if (cloud.specStock[gpuSpec] == "OUT_OF_STOCK") {
+                    cloud.specStock
+                        .filter { (k, v) -> v == "SUFFICIENT" && !k.contains("核") }
+                        .keys.firstOrNull()?.let { gpuSpec = it }
+                }
                 cloudMsg = "已刷新"
             } catch (e: Exception) {
                 cloudMsg = "连接失败：${e.message?.take(180)}"
@@ -293,12 +300,24 @@ fun MainScreen() {
                 },
             )
         },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    icon = { Icon(Icons.Filled.Brush, contentDescription = null) },
+                    label = { Text("画图") },
+                )
+                NavigationBarItem(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    icon = { Icon(Icons.Filled.CloudQueue, contentDescription = null) },
+                    label = { Text("云服务") },
+                )
+            }
+        },
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad)) {
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("画图") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("云服务") })
-            }
             if (tab == 0) {
                 DrawTab(
                     server = server,
@@ -637,6 +656,10 @@ fun CloudTab(
                 StatusLine("剩余机时", if (cloud?.remainingHours != null) "%.4f 小时".format(cloud.remainingHours) else "—")
                 StatusLine("容器状态", cloud?.container ?: "—")
                 StatusLine("签到状态", cloud?.signinText?.ifBlank { "—" } ?: "—")
+                val availableGpu = cloud?.specStock
+                    ?.filter { (name, inv) -> inv == "SUFFICIENT" && !name.contains("核") }
+                    ?.keys?.sorted()?.joinToString("、")
+                StatusLine("可用 GPU", if (availableGpu.isNullOrBlank()) "—" else availableGpu)
                 StatusLine("当前地址", if (server.isBlank()) "未设置" else server)
             }
         }
@@ -653,13 +676,27 @@ fun CloudTab(
         // GPU 切换
         SectionTitle("切换 GPU")
         val specs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
+        val stock = cloud?.specStock ?: emptyMap()
+        Text(
+            "✓ 有货   × 缺货（缺货不可选；库存实时变化，刷新状态可更新）",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+        )
         specs.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (s in row) {
+                    val inv = stock[s]
+                    val available = inv != "OUT_OF_STOCK"
                     FilterChip(
                         selected = gpuSpec == s,
+                        enabled = available,
                         onClick = { onGpuSpec(s) },
-                        label = { Text(s, fontSize = 12.sp) },
+                        label = {
+                            Text(
+                                if (inv == null) s else "$s ${if (available) "✓" else "×"}",
+                                fontSize = 11.sp,
+                            )
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 }
