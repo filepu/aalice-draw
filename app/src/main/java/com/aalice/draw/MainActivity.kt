@@ -327,12 +327,15 @@ fun MainScreen() {
             if (bridge.isNotBlank()) {
                 try {
                     val favs = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
-                    shelfLoras = favs.models
+                    val loaded = favs.models
                         .filter { it.type.equals("LORA", true) }
                         .mapNotNull { m ->
                             val v = m.versions.firstOrNull { it.fileName.isNotBlank() } ?: return@mapNotNull null
                             ShelfLora(v.fileName, m.name, v.id)
                         }
+                    shelfLoras = loaded
+                    // 已取消收藏的 LoRA 从已选状态里剔除
+                    loraStrength = loraStrength.filterKeys { k -> loaded.any { it.key == k } }
                 } catch (_: Exception) {
                 }
             }
