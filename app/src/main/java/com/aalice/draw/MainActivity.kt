@@ -158,6 +158,18 @@ fun MainScreen() {
         }
     }
 
+    fun loadInfo() {
+        if (server.isBlank()) return
+        scope.launch {
+            try {
+                val i = withContext(Dispatchers.IO) { Api.info(server) }
+                info = i
+                connMsg = "已连接"
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun applyCloud(st: Api.CloudStatus) {
         cloud = st
         if (!specTouched && st.currentSpec.isNotBlank() && st.specStock[st.currentSpec] != "OUT_OF_STOCK") {
@@ -308,6 +320,10 @@ fun MainScreen() {
         }
     }
 
+    LaunchedEffect(tab) {
+        if (tab == 2 && info == null && server.isNotBlank()) loadInfo()
+    }
+
     fun startDraw() {
         if (busy) return
         if (prompt.isBlank()) {
@@ -398,7 +414,7 @@ fun MainScreen() {
                     Text(
                         when {
                             busy -> progress
-                            tab == 2 -> connMsg
+                            tab == 2 -> connMsg.ifBlank { "星绘" }
                             else -> "星绘"
                         },
                         fontWeight = FontWeight.Bold,
@@ -521,6 +537,7 @@ fun MainScreen() {
                     busy = busy, progress = progress, error = error,
                     result = result, onResult = { result = it },
                     onDraw = { startDraw() },
+                    onReloadInfo = { loadInfo() },
                 )
                 else -> {
                 CloudTab(
@@ -574,6 +591,7 @@ fun DrawTab(
     busy: Boolean, progress: String, error: String,
     result: Pair<Bitmap, String>?, onResult: (Pair<Bitmap, String>?) -> Unit,
     onDraw: () -> Unit,
+    onReloadInfo: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -718,8 +736,17 @@ fun DrawTab(
                 }
 
                 val loras = info?.loras ?: emptyList()
-                if (loras.isNotEmpty()) {
-                    SectionTitle("LoRA")
+                SectionTitle("LoRA")
+                if (loras.isEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "未加载",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        )
+                        TextButton(onClick = onReloadInfo) { Text("重试", fontSize = 12.sp) }
+                    }
+                } else {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (name in loras) {
                             val selected = loraStrength.containsKey(name)
