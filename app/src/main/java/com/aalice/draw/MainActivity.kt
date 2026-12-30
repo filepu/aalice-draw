@@ -27,8 +27,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -128,21 +127,21 @@ fun MainScreen() {
 
     val notifyPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* 通知被拒绝时仍可在 App 内轮询 */ }
+    ) { }
 
     fun testConnection(url: String = serverDraft) {
         scope.launch {
             checking = true
-            connMsg = "连接中…"
+            connMsg = "连接中"
             try {
                 val i = withContext(Dispatchers.IO) { Api.info(url) }
                 info = i
                 server = Api.normalizeBase(url)
                 Store.setServer(ctx, server)
                 serverDraft = server
-                connMsg = "已连接 · 显存 ${i.vram ?: "?"} GB · ${i.loras.size} 个 LoRA"
+                connMsg = "已连接"
             } catch (e: Exception) {
-                connMsg = "连接失败：${e.message?.take(120)}"
+                connMsg = "失败：${e.message?.take(60)}"
             } finally {
                 checking = false
             }
@@ -158,7 +157,6 @@ fun MainScreen() {
         }
     }
 
-    /** 桥接端异步执行开关机/切规格，App 每 3 秒轮询一次实时进度直到完成。 */
     fun pollBridgeUntilIdle(base: String) {
         if (cloudPollJob?.isActive == true) return
         cloudPollJob = scope.launch {
@@ -169,32 +167,25 @@ fun MainScreen() {
                     val st = withContext(Dispatchers.IO) { Api.cloudStatus(base) }
                     applyCloud(st)
                     if (st.phase.isBlank()) {
-                        if (st.lastError.isNotBlank()) {
-                            cloudMsg = "失败：${st.lastError.take(180)}"
-                        } else if (st.lastAction == "on" &&
-                            st.container.equals("Running", ignoreCase = true)
-                        ) {
+                        cloudMsg = if (st.lastError.isNotBlank()) "失败：${st.lastError.take(80)}" else ""
+                        if (st.lastAction == "on" && st.container.equals("Running", ignoreCase = true)) {
                             try {
                                 val url = withContext(Dispatchers.IO) { Api.cloudLink(base, 8199) }
                                 server = url
                                 Store.setServer(ctx, url)
                                 serverDraft = url
-                                cloudMsg = "已开机，画图地址已自动更新"
                             } catch (_: Exception) {
-                                cloudMsg = "已开机，请点「自动获取」更新画图地址"
                             }
-                        } else {
-                            cloudMsg = "已刷新"
                         }
                         break
                     }
                     ticks++
                     if (ticks > 80) {
-                        cloudMsg = "仍在处理中，可稍后点「刷新状态」"
+                        cloudMsg = "超时"
                         break
                     }
                 } catch (e: Exception) {
-                    cloudMsg = "连接失败：${e.message?.take(180)}"
+                    cloudMsg = "失败：${e.message?.take(60)}"
                     break
                 }
             }
@@ -204,20 +195,20 @@ fun MainScreen() {
     fun bridgeAction(action: suspend () -> String) {
         if (cloudBusy) return
         if (bridge.isBlank()) {
-            cloudMsg = "请先在电脑上启动桥接服务，并填写桥接地址"
+            cloudMsg = "桥接未连接"
             return
         }
         cloudBusy = true
-        cloudMsg = "执行中…"
+        cloudMsg = ""
         scope.launch {
             val base = Api.normalizeBase(bridge)
             try {
-                cloudMsg = withContext(Dispatchers.IO) { action() }
+                withContext(Dispatchers.IO) { action() }
                 val st = withContext(Dispatchers.IO) { Api.cloudStatus(base) }
                 applyCloud(st)
                 pollBridgeUntilIdle(base)
             } catch (e: Exception) {
-                cloudMsg = "失败：${e.message?.take(220)}"
+                cloudMsg = "失败：${e.message?.take(80)}"
             } finally {
                 cloudBusy = false
             }
@@ -226,11 +217,10 @@ fun MainScreen() {
 
     fun refreshCloud(url: String = bridgeDraft, silent: Boolean = false) {
         if (url.isBlank()) {
-            cloudMsg = "请填写电脑桥接地址（如 http://192.168.1.6:8899）"
+            cloudMsg = "未填桥接地址"
             return
         }
         cloudBusy = true
-        if (!silent) cloudMsg = "查询中…"
         scope.launch {
             try {
                 val normalized = Api.normalizeBase(url)
@@ -239,21 +229,16 @@ fun MainScreen() {
                 bridge = normalized
                 Store.setBridge(ctx, normalized)
                 bridgeDraft = normalized
-                cloudMsg = when {
-                    st.phase.isNotBlank() -> "${st.phase} · 已等待 ${st.elapsed} 秒"
-                    silent -> ""
-                    else -> "已刷新"
-                }
+                cloudMsg = if (st.phase.isNotBlank()) "${st.phase} · ${st.elapsed}s" else ""
                 if (st.phase.isNotBlank()) pollBridgeUntilIdle(normalized)
             } catch (e: Exception) {
-                cloudMsg = "连接失败：${e.message?.take(180)}"
+                if (!silent) cloudMsg = "失败：${e.message?.take(60)}"
             } finally {
                 cloudBusy = false
             }
         }
     }
 
-    // 打开 App 时自动连本机桥接服务；若已保存画图地址也顺带自动加载 LoRA 列表
     LaunchedEffect(Unit) {
         if (!bridgeAutoTried) {
             bridgeAutoTried = true
@@ -268,7 +253,7 @@ fun MainScreen() {
                 }
                 if (i != null) {
                     info = i
-                    connMsg = "已连接 · 显存 ${i.vram ?: "?"} GB · ${i.loras.size} 个 LoRA"
+                    connMsg = "已连接"
                 }
             }
         }
@@ -277,18 +262,17 @@ fun MainScreen() {
     fun startDraw() {
         if (busy) return
         if (prompt.isBlank()) {
-            error = "提示词不能为空"
+            error = "请输入提示词"
             return
         }
         if (server.isBlank()) {
-            error = "请到「云服务」页填写服务器地址"
             tab = 1
             return
         }
         error = ""
         result = null
         busy = true
-        progress = "提交任务…"
+        progress = "提交中"
         Store.setPrompt(ctx, prompt)
         Store.setPreset(ctx, preset)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -305,7 +289,7 @@ fun MainScreen() {
                         seedText.toLongOrNull(), width, height,
                     )
                 }
-                progress = "已提交 · seed ${res.seed}，等待出图…"
+                progress = "画图中"
                 DrawService.start(ctx, base, res.promptId)
                 var ticks = 0
                 while (isActive) {
@@ -320,30 +304,39 @@ fun MainScreen() {
                             val path = st.images.firstOrNull()?.first
                             val name = st.images.firstOrNull()?.second ?: "aalice.png"
                             if (path != null) {
-                                progress = "下载图片…"
+                                progress = "下载中"
                                 val bytes = withContext(Dispatchers.IO) { Api.fetchImage(base, path) }
                                 result = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) to name
-                                progress = "完成 · seed ${res.seed}"
+                                progress = "完成"
                             } else {
-                                error = "任务完成但没有输出图片"
+                                error = "无图片"
                             }
                             break
                         }
                         "error" -> {
-                            error = st.detail.ifBlank { "执行出错" }
+                            error = st.detail.take(120).ifBlank { "出错" }
                             break
                         }
                         else -> {
                             val secs = ticks * 3
-                            progress = "正在画图… ${secs / 60}分${secs % 60}秒"
+                            progress = "画图中 ${secs / 60}:${"%02d".format(secs % 60)}"
                         }
                     }
                 }
             } catch (e: Exception) {
-                error = e.message?.take(300) ?: "未知错误"
+                error = e.message?.take(120) ?: "出错"
             } finally {
                 busy = false
             }
+        }
+    }
+
+    fun openWeb() {
+        if (server.isBlank()) {
+            Toast.makeText(ctx, "未设置地址", Toast.LENGTH_SHORT).show()
+            tab = 1
+        } else {
+            ctx.startActivity(Intent(ctx, WebViewActivity::class.java).putExtra("url", server))
         }
     }
 
@@ -351,16 +344,15 @@ fun MainScreen() {
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("星绘", fontWeight = FontWeight.Bold)
-                        Text(
-                            if (tab == 0) (if (busy) progress else (connMsg.ifBlank { "v1.7 · 手机端" }))
-                            else "云算力与连接设置",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                            maxLines = 1,
-                        )
-                    }
+                    Text(
+                        when {
+                            busy -> progress
+                            tab == 0 -> connMsg
+                            else -> "星绘"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
                 },
                 actions = {
                     if (busy) {
@@ -373,17 +365,8 @@ fun MainScreen() {
                             Icon(Icons.Filled.Refresh, contentDescription = "停止")
                         }
                     }
-                    IconButton(onClick = {
-                        if (server.isBlank()) {
-                            Toast.makeText(ctx, "请先设置画图服务器地址", Toast.LENGTH_SHORT).show()
-                            tab = 1
-                        } else {
-                            ctx.startActivity(
-                                Intent(ctx, WebViewActivity::class.java).putExtra("url", server),
-                            )
-                        }
-                    }) {
-                        Icon(Icons.Filled.Public, contentDescription = "打开网页版")
+                    IconButton(onClick = { openWeb() }) {
+                        Icon(Icons.Filled.Public, contentDescription = "网页")
                     }
                     IconButton(onClick = { tab = 1 }) {
                         Icon(Icons.Filled.Settings, contentDescription = "云服务")
@@ -414,7 +397,6 @@ fun MainScreen() {
         Column(modifier = Modifier.fillMaxSize().padding(pad)) {
             if (tab == 0) {
                 DrawTab(
-                    server = server,
                     prompt = prompt, onPrompt = { prompt = it },
                     negative = negative, onNegative = { negative = it },
                     preset = preset, onPreset = { preset = it },
@@ -432,9 +414,9 @@ fun MainScreen() {
                 )
             } else {
                 CloudTab(
-                    server = server, serverDraft = serverDraft, onServerDraft = { serverDraft = it },
+                    serverDraft = serverDraft, onServerDraft = { serverDraft = it },
                     connMsg = connMsg, checking = checking, onTestServer = { testConnection() },
-                    bridge = bridge, bridgeDraft = bridgeDraft, onBridgeDraft = { bridgeDraft = it },
+                    bridgeDraft = bridgeDraft, onBridgeDraft = { bridgeDraft = it },
                     cloud = cloud, cloudMsg = cloudMsg, cloudBusy = cloudBusy,
                     gpuSpec = gpuSpec, onGpuSpec = { gpuSpec = it },
                     onRefresh = { refreshCloud() },
@@ -453,18 +435,10 @@ fun MainScreen() {
                             server = url
                             Store.setServer(ctx, url)
                             serverDraft = url
-                            "已获取端口链接并填入服务器地址"
+                            ""
                         }
                     },
-                    onOpenWeb = {
-                        if (server.isBlank()) {
-                            Toast.makeText(ctx, "请先设置画图服务器地址", Toast.LENGTH_SHORT).show()
-                        } else {
-                            ctx.startActivity(
-                                Intent(ctx, WebViewActivity::class.java).putExtra("url", server),
-                            )
-                        }
-                    },
+                    onOpenWeb = { openWeb() },
                 )
             }
         }
@@ -473,7 +447,6 @@ fun MainScreen() {
 
 @Composable
 fun DrawTab(
-    server: String,
     prompt: String, onPrompt: (String) -> Unit,
     negative: String, onNegative: (String) -> Unit,
     preset: String, onPreset: (String) -> Unit,
@@ -496,24 +469,15 @@ fun DrawTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (server.isBlank()) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                TextButton(onClick = onGoCloud, modifier = Modifier.fillMaxWidth()) {
-                    Text("尚未设置服务器地址，点此前往「云服务」页")
-                }
-            }
-        }
-
         val r = result
         if (r != null) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("出图结果", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Image(
                         bitmap = r.first.asImageBitmap(),
-                        contentDescription = "生成图片",
+                        contentDescription = null,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 520.dp),
                         contentScale = ContentScale.Fit,
                     )
@@ -525,15 +489,15 @@ fun DrawTab(
                                         val uri = withContext(Dispatchers.IO) {
                                             Store.saveToGallery(ctx, r.first, r.second)
                                         }
-                                        Toast.makeText(ctx, "已保存到相册", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(ctx, "已保存", Toast.LENGTH_SHORT).show()
                                         val share = Intent(Intent.ACTION_SEND).apply {
                                             type = "image/png"
                                             putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse(uri))
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        ctx.startActivity(Intent.createChooser(share, "分享图片"))
+                                        ctx.startActivity(Intent.createChooser(share, null))
                                     } catch (e: Exception) {
-                                        Toast.makeText(ctx, "保存失败：${e.message}", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(ctx, "失败：${e.message?.take(40)}", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             },
@@ -541,7 +505,7 @@ fun DrawTab(
                         ) {
                             Icon(Icons.Filled.Download, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("保存 / 分享")
+                            Text("保存")
                         }
                         OutlinedButton(onClick = { onResult(null) }) { Text("收起") }
                     }
@@ -553,16 +517,15 @@ fun DrawTab(
             value = prompt,
             onValueChange = onPrompt,
             modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp),
-            label = { Text("提示词（正向）") },
+            label = { Text("提示词") },
             placeholder = { Text("1girl, ...") },
             enabled = !busy,
         )
 
-        SectionTitle("底模预设")
         val presetList = info?.presets ?: listOf(
-            "anima-turbo" to "Anima Turbo (默认)",
-            "anima" to "Anima 普通",
-            "krea2" to "Krea2 Turbo",
+            "anima-turbo" to "Anima Turbo",
+            "anima" to "Anima",
+            "krea2" to "Krea2",
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((id, label) in presetList) {
@@ -577,14 +540,8 @@ fun DrawTab(
         }
 
         val loras = info?.loras ?: emptyList()
-        SectionTitle("LoRA${if (loras.isEmpty()) "（连接后加载）" else " · 已选 ${loraStrength.size}"}")
-        if (loras.isEmpty()) {
-            Text(
-                "连接服务器后这里会列出全部可用 LoRA",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-            )
-        } else {
+        if (loras.isNotEmpty()) {
+            SectionTitle("LoRA")
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (name in loras) {
                     val selected = loraStrength.containsKey(name)
@@ -594,7 +551,7 @@ fun DrawTab(
                             else MaterialTheme.colorScheme.surface,
                         ),
                     ) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FilterChip(
                                     selected = selected,
@@ -631,7 +588,6 @@ fun DrawTab(
             }
         }
 
-        SectionTitle("增强功能（可多选）")
         val featureList = info?.features ?: listOf("双采样", "潜空间放大", "脸部细化", "SeedVR2", "图像反推")
         featureList.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -647,7 +603,6 @@ fun DrawTab(
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
         }
 
         TextButton(onClick = { onShowAdvanced(!showAdvanced) }) {
@@ -655,19 +610,19 @@ fun DrawTab(
                 if (showAdvanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                 contentDescription = null,
             )
-            Text("高级选项（负向提示词 / 种子 / 尺寸）")
+            Text("高级")
         }
         if (showAdvanced) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = negative, onValueChange = onNegative,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("负向提示词（留空用默认）") }, enabled = !busy,
+                    label = { Text("负向") }, enabled = !busy,
                 )
                 OutlinedTextField(
                     value = seedText, onValueChange = onSeedText,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("种子（留空随机）") }, enabled = !busy,
+                    label = { Text("种子") }, enabled = !busy,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -699,23 +654,23 @@ fun DrawTab(
             if (busy) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("画图进行中…")
+                Text(progress)
             } else {
                 Icon(Icons.Filled.CheckCircle, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("开始画图", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("画图", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CloudTab(
-    server: String, serverDraft: String, onServerDraft: (String) -> Unit,
+    serverDraft: String, onServerDraft: (String) -> Unit,
     connMsg: String, checking: Boolean, onTestServer: () -> Unit,
-    bridge: String, bridgeDraft: String, onBridgeDraft: (String) -> Unit,
+    bridgeDraft: String, onBridgeDraft: (String) -> Unit,
     cloud: Api.CloudStatus?, cloudMsg: String, cloudBusy: Boolean,
     gpuSpec: String, onGpuSpec: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -731,253 +686,167 @@ fun CloudTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("凭据只留在电脑上", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text(
-                    "签到、查机时、切 GPU 需要 Cloud Studio 登录 Cookie。App 不保存 Cookie 或账号密码；请在电脑上运行 mobile_bridge.py，此处只填它的局域网地址。",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                )
-            }
-        }
-
-        // ---------- 状态（只读） ----------
-        SectionTitle("云算力状态")
         val st = cloud?.container ?: "未知"
         val running = st.equals("Running", ignoreCase = true)
         val phase = cloud?.phase.orEmpty()
         val prices = cloud?.specPrices ?: emptyMap()
         val busyAction = phase.isNotBlank()
         val curSpec = cloud?.currentSpec.orEmpty()
+        val stock = cloud?.specStock ?: emptyMap()
+
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("容器状态", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
-                    Text(
-                        when {
-                            phase.isNotBlank() -> "◌ $phase"
-                            running -> "● 运行中"
-                            st.equals("Stopped", ignoreCase = true) -> "○ 已关机"
-                            else -> "◌ $st"
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (running) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface,
-                    )
+                    Text("状态", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    IconButton(onClick = onRefresh, enabled = !cloudBusy, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(16.dp))
+                    }
                 }
+                StatusLine(
+                    "容器",
+                    when {
+                        phase.isNotBlank() -> "◌ $phase"
+                        running -> "● 运行"
+                        st.equals("Stopped", ignoreCase = true) -> "○ 关机"
+                        else -> "◌ $st"
+                    },
+                )
                 val curPrice = cloud?.currentPrice
                 StatusLine(
-                    "当前规格",
+                    "规格",
                     when {
                         curSpec.isBlank() -> "—"
-                        curPrice != null -> "$curSpec · %.2f 机时/小时".format(curPrice)
+                        curPrice != null -> "$curSpec · %.2f/h".format(curPrice)
                         else -> curSpec
                     },
                 )
-                StatusLine("剩余机时", if (cloud?.remainingHours != null) "%.4f 小时".format(cloud.remainingHours) else "—")
-                StatusLine("签到状态", cloud?.signinText?.ifBlank { "—" } ?: "—")
+                StatusLine("机时", if (cloud?.remainingHours != null) "%.4f".format(cloud.remainingHours) else "—")
+                StatusLine("签到", cloud?.signinText?.ifBlank { "—" } ?: "—")
                 val availableGpu = cloud?.specStock
                     ?.filter { (name, inv) -> inv == "SUFFICIENT" && !name.contains("核") }
                     ?.keys?.sorted()?.joinToString("、")
-                StatusLine("可用 GPU", if (availableGpu.isNullOrBlank()) "—" else availableGpu)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                StatusLine("GPU", if (availableGpu.isNullOrBlank()) "—" else availableGpu)
+                StatusLine(
+                    "桥接",
+                    if (cloud != null) "● 已连" else if (cloudBusy) "◌ 连接中" else "○ 未连",
+                )
+                if (busyAction) {
+                    Text("$phase · ${cloud?.elapsed ?: 0}s", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onSignin, enabled = !cloudBusy, modifier = Modifier.weight(1f)) {
+                Text("签到")
+            }
+            Button(
+                onClick = { onPower(!running) },
+                enabled = cloud != null && !cloudBusy && !busyAction,
+                modifier = Modifier.weight(1f),
+                colors = if (running) ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            ) {
+                Icon(Icons.Filled.PowerSettingsNew, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(if (running) "关机" else "开机", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        SectionTitle("规格")
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onQuickSpec("1核2G") },
+                    enabled = !busyAction && !cloudBusy && stock["1核2G"] != "OUT_OF_STOCK",
+                    modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        when {
-                            cloud != null -> "● 桥接已自动连接"
-                            cloudBusy -> "◌ 正在连接桥接服务…"
-                            else -> "○ 桥接未连接"
-                        },
-                        fontSize = 11.sp,
-                        color = if (cloud != null) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        "1核2G" + (prices["1核2G"]?.let { " · %.2f/h".format(it) } ?: ""),
+                        fontSize = 12.sp,
                     )
-                    TextButton(onClick = onRefresh, enabled = !cloudBusy) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("刷新状态", fontSize = 12.sp)
-                    }
-                }
-                if (busyAction) {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Column {
-                                Text("$phase · 已等待 ${cloud?.elapsed ?: 0} 秒", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text("容器启动通常需 30~180 秒，请留在本页等待", fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        OutlinedButton(onClick = onSignin, enabled = !cloudBusy, modifier = Modifier.fillMaxWidth()) {
-            Text("签到领机时")
-        }
-
-        // ---------- 启动 / 关机（与设置分开） ----------
-        SectionTitle("启动 / 关机")
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (busyAction) {
-                    Row(
-                        Modifier.fillMaxWidth().height(48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text("$phase · 已等待 ${cloud?.elapsed ?: 0} 秒", fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    Button(
-                        onClick = { onPower(!running) },
-                        enabled = cloud != null && !cloudBusy,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        colors = if (running) ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ) else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    ) {
-                        Icon(Icons.Filled.PowerSettingsNew, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (running) "关机（当前：运行中）" else "开机（当前：已关机）",
-                            fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Text(
-                        "开机按当前规格「${curSpec.ifBlank { "未知" }}」启动，约 30~180 秒；运行中按秒扣机时，空闲约 60 秒自动回收。",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                    )
-                }
-            }
-        }
-
-        // ---------- 设置 · 算力规格 ----------
-        SectionTitle("设置 · 算力规格")
-        val allSpecs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
-        // CPU 规格只显示最小的前三个，GPU 规格全部保留
-        val specs = allSpecs.filter { it.contains("核") }.take(3) +
-            allSpecs.filter { !it.contains("核") }
-        val stock = cloud?.specStock ?: emptyMap()
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("一键切换", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { onQuickSpec("1核2G") },
-                        enabled = !busyAction && !cloudBusy && stock["1核2G"] != "OUT_OF_STOCK",
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            "CPU 1核2G" + (prices["1核2G"]?.let { " · %.2f/h".format(it) } ?: ""),
-                            fontSize = 11.sp,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onQuickSpec("T4") },
-                        enabled = !busyAction && !cloudBusy && stock["T4"] != "OUT_OF_STOCK",
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            "GPU T4" + (prices["T4"]?.let { " · %.2f/h".format(it) } ?: ""),
-                            fontSize = 11.sp,
-                        )
-                    }
-                }
-                Text(
-                    "切换规格会重启容器（约 10~30 秒）；CPU 模式只适合轻量任务，Aaalice 出图需 GPU。",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                Text("更多规格（✓ 有货   × 缺货）", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                specs.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (s in row) {
-                            val inv = stock[s]
-                            val available = inv != "OUT_OF_STOCK"
-                            FilterChip(
-                                selected = gpuSpec == s,
-                                enabled = available && !busyAction,
-                                onClick = { onGpuSpec(s) },
-                                label = {
-                                    Text(
-                                        if (inv == null) s else "$s ${if (available) "✓" else "×"}",
-                                        fontSize = 11.sp,
-                                    )
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
                 }
                 OutlinedButton(
-                    onClick = onGpu,
-                    enabled = !cloudBusy && !busyAction && stock[gpuSpec] != "OUT_OF_STOCK",
-                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onQuickSpec("T4") },
+                    enabled = !busyAction && !cloudBusy && stock["T4"] != "OUT_OF_STOCK",
+                    modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        "应用 $gpuSpec" +
-                            (prices[gpuSpec]?.let { "（%.2f 机时/小时）".format(it) } ?: "") +
-                            "，会重启容器",
+                        "T4" + (prices["T4"]?.let { " · %.2f/h".format(it) } ?: ""),
                         fontSize = 12.sp,
                     )
                 }
             }
+            val allSpecs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
+            val specs = allSpecs.filter { it.contains("核") }.take(3) +
+                allSpecs.filter { !it.contains("核") }
+            specs.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (s in row) {
+                        val inv = stock[s]
+                        val available = inv != "OUT_OF_STOCK"
+                        FilterChip(
+                            selected = gpuSpec == s,
+                            enabled = available && !busyAction,
+                            onClick = { onGpuSpec(s) },
+                            label = {
+                                Text(
+                                    if (inv == null) s else "$s ${if (available) "✓" else "×"}",
+                                    fontSize = 11.sp,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = onGpu,
+                enabled = !cloudBusy && !busyAction && stock[gpuSpec] != "OUT_OF_STOCK",
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "应用 $gpuSpec" + (prices[gpuSpec]?.let { " · %.2f/h".format(it) } ?: ""),
+                    fontSize = 12.sp,
+                )
+            }
         }
 
-        // ---------- 设置 · 连接地址 ----------
-        SectionTitle("设置 · 连接地址")
+        SectionTitle("地址")
         OutlinedTextField(
             value = bridgeDraft, onValueChange = onBridgeDraft,
             modifier = Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text("http://192.168.1.6:8899") },
-            label = { Text("本机桥接服务地址") },
+            label = { Text("桥接") },
         )
         OutlinedTextField(
             value = serverDraft, onValueChange = onServerDraft,
             modifier = Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text("https://xxxx.cloudstudio.run") },
-            label = { Text("容器 8199 端口分享链接") },
-        )
-        Text(
-            connMsg.ifBlank { "点「测试并保存」验证连通；也可点「自动获取」" },
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+            label = { Text("服务器") },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = onTestServer, enabled = !checking, modifier = Modifier.weight(1f)) {
-                Text(if (checking) "测试中…" else "测试并保存")
+                Text(if (checking) "…" else "测试")
             }
-            OutlinedButton(onClick = onLink, enabled = !cloudBusy) { Text("自动获取") }
-            OutlinedButton(onClick = onOpenWeb, enabled = server.isNotBlank()) { Text("WebView") }
+            OutlinedButton(onClick = onLink, enabled = !cloudBusy) { Text("获取") }
+            OutlinedButton(onClick = onOpenWeb, enabled = serverDraft.isNotBlank()) { Text("网页") }
         }
-
+        if (connMsg.isNotBlank()) {
+            Text(connMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+        }
         if (cloudMsg.isNotBlank()) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Text(cloudMsg, Modifier.padding(12.dp), fontSize = 12.sp)
-            }
+            Text(cloudMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(12.dp))
     }
 }
 

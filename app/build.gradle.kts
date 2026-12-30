@@ -14,8 +14,8 @@ android {
         applicationId = "com.aalice.draw"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.7.0"
     }
 
     // 固定调试签名随仓库提供，CI 无需 Secrets；仅用于 APK 覆盖安装一致性，

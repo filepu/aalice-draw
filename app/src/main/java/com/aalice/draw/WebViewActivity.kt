@@ -42,7 +42,7 @@ class WebViewActivity : ComponentActivity() {
             AaaliceTheme {
                 Column(Modifier.fillMaxSize()) {
                     TopAppBar(
-                        title = { Text("网页版 · 星绘", maxLines = 1) },
+                        title = { Text("星绘", maxLines = 1) },
                         navigationIcon = {
                             IconButton(onClick = { finish() }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")

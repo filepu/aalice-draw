@@ -50,7 +50,7 @@ class DrawService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(1, progressNotification("已提交，等待出图…"))
+        startForeground(1, progressNotification("画图中"))
         scope.launch {
             var ticks = 0
             while (isActive) {
@@ -64,17 +64,16 @@ class DrawService : Service() {
                             return@launch
                         }
                         "error" -> {
-                            manager.notify(2, resultNotification("画图失败", st.detail.take(180)))
+                            manager.notify(2, resultNotification("失败", st.detail.take(80)))
                             stopSelf()
                             return@launch
                         }
                     }
                     ticks++
-                    val mins = ticks * 3 / 60
-                    val secs = ticks * 3 % 60
-                    manager.notify(1, progressNotification("正在画图… ${mins}分${secs}秒"))
+                    val secs = ticks * 3
+                    manager.notify(1, progressNotification("画图中 ${secs / 60}:${"%02d".format(secs % 60)}"))
                 } catch (e: Exception) {
-                    manager.notify(1, progressNotification("轮询中（${e.message?.take(60)}）"))
+                    manager.notify(1, progressNotification("轮询中"))
                 }
                 delay(3000)
             }
@@ -121,8 +120,8 @@ class DrawService : Service() {
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 val builder = NotificationCompat.Builder(this, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
-                    .setContentTitle("画图完成")
-                    .setContentText("点开查看并保存")
+                    .setContentTitle("完成")
+                    .setContentText(null)
                     .setContentIntent(pi)
                     .setAutoCancel(true)
                 builder.setStyle(NotificationCompat.BigPictureStyle(builder).bigPicture(bmp))
@@ -131,7 +130,7 @@ class DrawService : Service() {
             } catch (_: Exception) {
             }
         }
-        manager.notify(2, resultNotification("画图完成", "点开查看并保存"))
+        manager.notify(2, resultNotification("完成", ""))
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
