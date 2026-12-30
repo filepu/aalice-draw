@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 object Api {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .build()
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
@@ -39,11 +39,19 @@ object Api {
         return s
     }
 
+    private fun friendlyHttpError(code: Int, body: String): IOException {
+        val lower = body.lowercase()
+        if (lower.contains("<!doctype") || lower.contains("<html")) {
+            return IOException("HTTP $code：容器未开机或端口链接已过期，请先开机再点「自动获取」")
+        }
+        return IOException("HTTP $code: ${body.take(160)}")
+    }
+
     private fun get(base: String, path: String): String {
         val req = Request.Builder().url(normalizeBase(base) + path).get().build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${body.take(200)}")
+            if (!resp.isSuccessful) throw friendlyHttpError(resp.code, body)
             return body
         }
     }
@@ -147,6 +155,11 @@ object Api {
         val rewardHours: Double? = null,
         val specs: List<String> = emptyList(),
         val specStock: Map<String, String> = emptyMap(),
+        val phase: String = "",
+        val elapsed: Int = 0,
+        val lastAction: String = "",
+        val lastNote: String = "",
+        val lastError: String = "",
     )
 
     private fun bridgeCall(base: String, path: String, body: String? = null): JSONObject {
@@ -176,6 +189,9 @@ object Api {
         return CloudStatus(
             o.optString("container", "未知"), hours,
             o.optString("signin_text", ""), reward, specs, stock,
+            o.optString("phase", ""), o.optInt("elapsed", 0),
+            o.optString("last_action", ""), o.optString("last_note", ""),
+            o.optString("last_error", ""),
         )
     }
 
