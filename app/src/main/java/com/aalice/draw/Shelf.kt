@@ -1,7 +1,6 @@
 package com.aalice.draw
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
@@ -256,9 +255,9 @@ fun ModelShelf(
             return
         }
         scope.launch {
-            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            val (ms, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
             if (!ms.any { it.optLong("id") == m.id }) ms.add(modelJson(m))
-            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, is) }
+            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, imgs) }
             loadFavs()
             onToast("已加入自选")
         }
@@ -266,7 +265,7 @@ fun ModelShelf(
 
     fun removeFav(m: Api.CivModel) {
         scope.launch {
-            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            val (ms, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
             val kept = ms.filterNot { it.optLong("id") == m.id }
             withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, kept, is) }
             loadFavs()
@@ -385,8 +384,8 @@ fun ImageFeed(
 
     fun loadFavs() {
         scope.launch {
-            val (_, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
-            favs = is.map { imageFrom(it) }
+            val (_, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            favs = imgs.map { imageFrom(it) }
             favIds = favs.map { it.id }.toSet()
         }
     }
@@ -454,9 +453,9 @@ fun ImageFeed(
             return
         }
         scope.launch {
-            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
-            if (!is.any { it.optLong("id") == i.id }) is.add(imageJson(i))
-            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, is) }
+            val (ms, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            if (!imgs.any { it.optLong("id") == i.id }) imgs.add(imageJson(i))
+            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, imgs) }
             loadFavs()
             onToast("已加入自选")
         }
@@ -464,8 +463,8 @@ fun ImageFeed(
 
     fun removeFav(i: Api.CivImage) {
         scope.launch {
-            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
-            val kept = is.filterNot { it.optLong("id") == i.id }
+            val (ms, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            val kept = imgs.filterNot { it.optLong("id") == i.id }
             withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, kept) }
             loadFavs()
         }
@@ -779,8 +778,8 @@ fun AppImagePicker(
     }
 
     LaunchedEffect(Unit) {
-        val (_, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
-        if (is.isNotEmpty()) items = is.map { imageFrom(it) }
+        val (_, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+        if (imgs.isNotEmpty()) items = imgs.map { imageFrom(it) }
         load("", true)
     }
 

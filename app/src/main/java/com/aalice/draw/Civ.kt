@@ -227,10 +227,10 @@ object Civ {
             val ma = o.optJSONArray("models") ?: JSONArray()
             val ia = o.optJSONArray("images") ?: JSONArray()
             val ms = mutableListOf<JSONObject>()
-            val is = mutableListOf<JSONObject>()
+            val imgs = mutableListOf<JSONObject>()
             for (i in 0 until ma.length()) ma.optJSONObject(i)?.let { ms.add(it) }
-            for (i in 0 until ia.length()) ia.optJSONObject(i)?.let { is.add(it) }
-            Pair(ms, is)
+            for (i in 0 until ia.length()) ia.optJSONObject(i)?.let { imgs.add(it) }
+            Pair(ms, imgs)
         } catch (_: Exception) {
             Pair(emptyList(), emptyList())
         }
