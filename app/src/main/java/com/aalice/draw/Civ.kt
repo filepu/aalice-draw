@@ -1,0 +1,252 @@
+package com.aalice.draw
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+
+/**
+ * Civitai 直连客户端 + 本地缓存。
+ *
+ * 设计参照 Mihon：
+ *  - 浏览（Browse）走网络，失败时回落到本地缓存；
+ *  - 缓存是磁盘上的事实来源，App 打开立刻有内容，不依赖任何服务在线；
+ *  - 图片按 URL 哈希落盘，二次打开秒开。
+ *
+ * Civitai 在国内可直连（实测 HTTP 200），因此浏览不需要经过本机桥接。
+ * 桥接只保留 CloudStudio 操作与 LoRA 下载（需要账号凭据）。
+ */
+object Civ {
+    const val BASE = "https://civitai.com"
+    private const val CDN = "https://image.civitai.com"
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    // URL -> 已解码图片，避免同一张图重复解码
+    val mem = ConcurrentHashMap<String, Bitmap>()
+
+    private fun cacheDir(ctx: Context): File =
+        File(ctx.cacheDir, "civitai").apply { mkdirs() }
+
+    private fun imgCacheDir(ctx: Context): File =
+        File(ctx.cacheDir, "civimg").apply { mkdirs() }
+
+    private fun key(url: String) = url.hashCode().toUInt().toString(16)
+
+    // ---------------- 网络 ----------------
+
+    private fun getJson(url: String): JSONObject {
+        val req = Request.Builder().url(url).header("User-Agent", "StarDraw/1.0").get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            return JSONObject(resp.body?.string().orEmpty())
+        }
+    }
+
+    /** 拉取模型列表；失败抛异常，由调用方回落缓存。 */
+    fun fetchModels(query: String, types: String, cursor: String): Pair<List<Api.CivModel>, String> {
+        val p = mutableListOf("limit=20", "sort=Most Downloaded", "nsfw=false")
+        if (query.isNotBlank()) p.add("query=" + java.net.URLEncoder.encode(query.trim(), "UTF-8"))
+        if (types.isNotBlank()) p.add("types=" + types)
+        if (cursor.isNotBlank()) p.add("cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
+        val o = getJson("$BASE/api/v1/models?" + p.joinToString("&"))
+        val items = mutableListOf<Api.CivModel>()
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val vers = mutableListOf<Api.CivVersion>()
+            val va = m.optJSONArray("modelVersions") ?: JSONArray()
+            for (j in 0 until va.length()) {
+                val v = va.optJSONObject(j) ?: continue
+                val files = v.optJSONArray("files") ?: JSONArray()
+                var fileName = ""
+                var sizeKb = 0.0
+                for (k in 0 until files.length()) {
+                    val f = files.optJSONObject(k) ?: continue
+                    if (f.optString("type") == "Model" && fileName.isBlank()) {
+                        fileName = f.optString("name")
+                        sizeKb = f.optDouble("sizeKB", 0.0)
+                    }
+                }
+                if (fileName.isBlank() && files.length() > 0) {
+                    val f = files.optJSONObject(0)
+                    fileName = f?.optString("name").orEmpty()
+                    sizeKb = f?.optDouble("sizeKB", 0.0) ?: 0.0
+                }
+                val imgs = mutableListOf<String>()
+                val ia = v.optJSONArray("images") ?: JSONArray()
+                for (k in 0 until ia.length()) {
+                    val im = ia.optJSONObject(k) ?: continue
+                    val u = im.optString("url")
+                    if (u.isNotBlank()) imgs.add(thumbUrl(u, 450))
+                }
+                vers.add(Api.CivVersion(
+                    v.optLong("id"), v.optString("name"), v.optString("baseModel"),
+                    fileName, sizeKb / 1024.0, imgs,
+                ))
+            }
+            items.add(Api.CivModel(
+                m.optLong("id"), m.optString("name"), m.optString("type"),
+                m.optJSONObject("creator")?.optString("username").orEmpty(),
+                m.optJSONObject("stats")?.optLong("downloadCount") ?: 0,
+                m.optJSONObject("stats")?.optLong("thumbsUpCount") ?: 0,
+                vers.firstOrNull()?.images?.firstOrNull().orEmpty(),
+                vers,
+            ))
+        }
+        val meta = o.optJSONObject("metadata")
+        return items to (meta?.optString("nextCursor").orEmpty())
+    }
+
+    /** 拉取图片流；withMeta=true 才会返回生成参数。 */
+    fun fetchImages(cursor: String): Pair<List<Api.CivImage>, String> {
+        val p = mutableListOf("limit=20", "sort=Most Reactions", "nsfw=false", "withMeta=true")
+        if (cursor.isNotBlank()) p.add("cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
+        val o = getJson("$BASE/api/v1/images?" + p.joinToString("&"))
+        val items = mutableListOf<Api.CivImage>()
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val x = arr.optJSONObject(i) ?: continue
+            val u = x.optString("url")
+            if (u.isBlank()) continue
+            val mv = x.optJSONArray("modelVersionIds")
+            items.add(Api.CivImage(
+                x.optLong("id"), thumbUrl(u, 600),
+                x.optJSONObject("meta")?.optString("prompt").orEmpty(),
+                mv?.optLong(0) ?: 0,
+                x.optString("baseModel"), x.optString("username"),
+                x.optInt("width"), x.optInt("height"),
+            ))
+        }
+        val meta = o.optJSONObject("metadata")
+        return items to (meta?.optString("nextCursor").orEmpty())
+    }
+
+    /** Civitai 图片 URL 里替换宽度参数。 */
+    fun thumbUrl(url: String, width: Int): String =
+        if (url.contains("/original=true"))
+            url.replace("/original=true", "/width=$width")
+        else url
+
+    /** 取回原始大图地址（反推用）。 */
+    fun originalUrl(url: String): String {
+        if (!url.contains("/civitai/img?")) return url
+        val q = url.substringAfter("?u=", "")
+        return try {
+            java.net.URLDecoder.decode(q, "UTF-8")
+        } catch (_: Exception) {
+            url
+        }
+    }
+
+    // ---------------- 图片磁盘缓存 ----------------
+
+    /** 取图片：内存 -> 磁盘 -> 网络，逐级回落。 */
+    fun image(ctx: Context, url: String): Bitmap? {
+        if (url.isBlank()) return null
+        mem[url]?.let { return it }
+        val f = File(imgCacheDir(ctx), key(url) + ".jpg")
+        if (f.exists() && f.length() > 0) {
+            try {
+                val bmp = BitmapFactory.decodeFile(f.absolutePath)
+                if (bmp != null) {
+                    mem[url] = bmp
+                    return bmp
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val real = if (url.startsWith(CDN) || url.startsWith(BASE)) url else url
+        return try {
+            val req = Request.Builder().url(real).header("User-Agent", "StarDraw/1.0").get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                try {
+                    f.writeBytes(bytes)
+                } catch (_: Exception) {
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { mem[url] = it }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---------------- 内容缓存（JSON） ----------------
+
+    private fun cacheFile(ctx: Context, name: String) = File(cacheDir(ctx), name + ".json")
+
+    fun saveCache(ctx: Context, name: String, items: List<JSONObject>, cursor: String) {
+        try {
+            val arr = JSONArray()
+            for (i in items) arr.put(i)
+            cacheFile(ctx, name).writeText(
+                JSONObject().put("items", arr).put("cursor", cursor).toString(),
+                Charsets.UTF_8,
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 读缓存，返回 (items, cursor, 时间戳)。 */
+    fun loadCache(ctx: Context, name: String): Triple<List<JSONObject>, String, Long> {
+        return try {
+            val f = cacheFile(ctx, name)
+            if (!f.exists()) return Triple(emptyList(), "", 0L)
+            val o = JSONObject(f.readText(Charsets.UTF_8))
+            val arr = o.optJSONArray("items") ?: JSONArray()
+            val items = mutableListOf<JSONObject>()
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { items.add(it) }
+            Triple(items, o.optString("cursor"), f.lastModified())
+        } catch (_: Exception) {
+            Triple(emptyList(), "", 0L)
+        }
+    }
+
+    // ---------------- 收藏（本地） ----------------
+
+    private fun favFile(ctx: Context) = File(ctx.filesDir, "civ_favorites.json")
+
+    fun loadFavorites(ctx: Context): Pair<List<JSONObject>, List<JSONObject>> {
+        return try {
+            val f = favFile(ctx)
+            if (!f.exists()) return Pair(emptyList(), emptyList())
+            val o = JSONObject(f.readText(Charsets.UTF_8))
+            val ma = o.optJSONArray("models") ?: JSONArray()
+            val ia = o.optJSONArray("images") ?: JSONArray()
+            val ms = mutableListOf<JSONObject>()
+            val is = mutableListOf<JSONObject>()
+            for (i in 0 until ma.length()) ma.optJSONObject(i)?.let { ms.add(it) }
+            for (i in 0 until ia.length()) ia.optJSONObject(i)?.let { is.add(it) }
+            Pair(ms, is)
+        } catch (_: Exception) {
+            Pair(emptyList(), emptyList())
+        }
+    }
+
+    fun saveFavorites(ctx: Context, models: List<JSONObject>, images: List<JSONObject>) {
+        try {
+            val ma = JSONArray()
+            for (m in models) ma.put(m)
+            val ia = JSONArray()
+            for (i in images) ia.put(i)
+            favFile(ctx).writeText(
+                JSONObject().put("models", ma).put("images", ia).toString(),
+                Charsets.UTF_8,
+            )
+        } catch (_: Exception) {
+        }
+    }
+}

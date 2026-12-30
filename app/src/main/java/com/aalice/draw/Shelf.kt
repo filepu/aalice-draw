@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,21 +67,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 object ImgCache {
     val map = ConcurrentHashMap<String, Bitmap>()
 }
 
+/**
+ * 书架图片：内存 -> 磁盘 -> 网络，逐级回落。
+ * 断网时仍能显示已缓存的图，不会变成空白。
+ */
 @Composable
 fun CivImage(bridge: String, path: String, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = bridge, key2 = path) {
+    val ctx = LocalContext.current
+    val bmp by produceState<Bitmap?>(initialValue = null, key1 = path) {
         value = ImgCache.map[path]
         if (value == null && path.isNotBlank()) {
             value = withContext(Dispatchers.IO) {
                 try {
-                    val bytes = Api.civFetchBytes(bridge, path)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { ImgCache.map[path] = it }
+                    Civ.image(ctx, path)
                 } catch (_: Exception) {
                     null
                 }
@@ -151,6 +159,7 @@ fun ModelShelf(
     onToast: (String) -> Unit,
     onOpenDraw: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var types by remember { mutableStateOf("") }
@@ -161,6 +170,7 @@ fun ModelShelf(
     var hasMore by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var cachedAt by remember { mutableStateOf(0L) }
     var detail by remember { mutableStateOf<Api.CivModel?>(null) }
     // 网格状态提升到这里，进详情再返回时保留滚动位置
     val favState = rememberLazyGridState()
@@ -168,11 +178,23 @@ fun ModelShelf(
 
     fun loadFavs() {
         scope.launch {
-            try {
-                val f = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
-                favs = f.models
-                favIds = f.models.map { it.id }.toSet()
-            } catch (_: Exception) {
+            val (ms, _) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            favs = ms.map { modelFrom(it) }
+            favIds = favs.map { it.id }.toSet()
+        }
+    }
+
+    // 缓存优先：先渲染本地缓存，再尝试网络刷新
+    fun loadFromCache() {
+        scope.launch {
+            val (items, cursor, ts) = withContext(Dispatchers.IO) {
+                Civ.loadCache(ctx, "models_${types}_${query.trim()}")
+            }
+            if (items.isNotEmpty()) {
+                feed = items.map { modelFrom(it) }
+                nextCursor = cursor
+                hasMore = cursor.isNotBlank()
+                cachedAt = ts
             }
         }
     }
@@ -184,26 +206,36 @@ fun ModelShelf(
         scope.launch {
             try {
                 val (items, next) = withContext(Dispatchers.IO) {
-                    Api.civModels(bridge, query, types, cur)
+                    Civ.fetchModels(query, types, cur)
                 }
-                feed = if (append) feed + items.filter { n -> feed.none { it.id == n.id } } else items
+                feed = if (append) {
+                    feed + items.filter { n -> feed.none { it.id == n.id } }
+                } else items
                 nextCursor = next
                 hasMore = next.isNotBlank()
+                cachedAt = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    Civ.saveCache(ctx, "models_${types}_${query.trim()}",
+                        feed.map { modelJson(it) }, nextCursor)
+                }
             } catch (e: Exception) {
-                error = e.message?.take(80) ?: "失败"
+                // 网络失败：保留缓存内容，只提示
+                if (feed.isEmpty()) {
+                    error = e.message?.take(60) ?: "离线"
+                } else {
+                    error = "离线，显示缓存"
+                }
             } finally {
                 loading = false
             }
         }
     }
 
-    LaunchedEffect(bridge) { if (bridge.isNotBlank()) loadFavs() }
+    LaunchedEffect(Unit) { loadFavs() }
 
-    LaunchedEffect(searchActive, query, types, bridge) {
-        if (!searchActive || bridge.isBlank()) return@LaunchedEffect
-        feed = emptyList()
-        nextCursor = ""
-        hasMore = false
+    LaunchedEffect(searchActive, query, types) {
+        if (!searchActive) return@LaunchedEffect
+        loadFromCache()
         loadFeed("", false)
     }
 
@@ -224,24 +256,20 @@ fun ModelShelf(
             return
         }
         scope.launch {
-            try {
-                withContext(Dispatchers.IO) { Api.civSaveFavorite(bridge, "model", modelJson(m)) }
-                loadFavs()
-                onToast("已加入自选")
-            } catch (e: Exception) {
-                onToast(e.message?.take(60) ?: "失败")
-            }
+            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            if (!ms.any { it.optLong("id") == m.id }) ms.add(modelJson(m))
+            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, is) }
+            loadFavs()
+            onToast("已加入自选")
         }
     }
 
     fun removeFav(m: Api.CivModel) {
         scope.launch {
-            try {
-                withContext(Dispatchers.IO) { Api.civRemoveFavorite(bridge, "model", m.id) }
-                loadFavs()
-            } catch (e: Exception) {
-                onToast(e.message?.take(60) ?: "失败")
-            }
+            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            val kept = ms.filterNot { it.optLong("id") == m.id }
+            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, kept, is) }
+            loadFavs()
         }
     }
 
@@ -284,6 +312,9 @@ fun ModelShelf(
             if (error.isNotBlank()) {
                 Text(error, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+            } else if (cachedAt > 0 && !loading) {
+                Text("缓存 · " + timeAgo(cachedAt), Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
             }
             LazyVerticalGrid(
                 state = feedState,
@@ -338,6 +369,7 @@ fun ImageFeed(
     onToast: (String) -> Unit,
     onUsePrompt: (String) -> Unit,
 ) {
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var feed by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
     var favs by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
@@ -346,17 +378,27 @@ fun ImageFeed(
     var hasMore by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var cachedAt by remember { mutableStateOf(0L) }
     var bigImage by remember { mutableStateOf<Api.CivImage?>(null) }
     val feedState = rememberLazyGridState()
     val favState = rememberLazyGridState()
 
     fun loadFavs() {
         scope.launch {
-            try {
-                val f = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
-                favs = f.images
-                favIds = f.images.map { it.id }.toSet()
-            } catch (_: Exception) {
+            val (_, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            favs = is.map { imageFrom(it) }
+            favIds = favs.map { it.id }.toSet()
+        }
+    }
+
+    fun loadFromCache() {
+        scope.launch {
+            val (items, cursor, ts) = withContext(Dispatchers.IO) { Civ.loadCache(ctx, "images") }
+            if (items.isNotEmpty()) {
+                feed = items.map { imageFrom(it) }
+                nextCursor = cursor
+                hasMore = cursor.isNotBlank()
+                cachedAt = ts
             }
         }
     }
@@ -367,23 +409,32 @@ fun ImageFeed(
         error = ""
         scope.launch {
             try {
-                val (items, next) = withContext(Dispatchers.IO) { Api.civImages(bridge, cur) }
-                feed = if (append) feed + items.filter { n -> feed.none { it.id == n.id } } else items
+                val (items, next) = withContext(Dispatchers.IO) { Civ.fetchImages(cur) }
+                feed = if (append) {
+                    feed + items.filter { n -> feed.none { it.id == n.id } }
+                } else items
                 nextCursor = next
                 hasMore = next.isNotBlank()
+                cachedAt = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    Civ.saveCache(ctx, "images", feed.map { imageJson(it) }, nextCursor)
+                }
             } catch (e: Exception) {
-                error = e.message?.take(80) ?: "失败"
+                if (feed.isEmpty()) {
+                    error = e.message?.take(60) ?: "离线"
+                } else {
+                    error = "离线，显示缓存"
+                }
             } finally {
                 loading = false
             }
         }
     }
 
-    LaunchedEffect(bridge) {
-        if (bridge.isNotBlank()) {
-            loadFavs()
-            loadFeed("", false)
-        }
+    LaunchedEffect(Unit) {
+        loadFavs()
+        loadFromCache()
+        loadFeed("", false)
     }
 
     val feedAtEnd by remember {
@@ -403,24 +454,20 @@ fun ImageFeed(
             return
         }
         scope.launch {
-            try {
-                withContext(Dispatchers.IO) { Api.civSaveFavorite(bridge, "image", imageJson(i)) }
-                loadFavs()
-                onToast("已加入自选")
-            } catch (e: Exception) {
-                onToast(e.message?.take(60) ?: "失败")
-            }
+            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            if (!is.any { it.optLong("id") == i.id }) is.add(imageJson(i))
+            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, is) }
+            loadFavs()
+            onToast("已加入自选")
         }
     }
 
     fun removeFav(i: Api.CivImage) {
         scope.launch {
-            try {
-                withContext(Dispatchers.IO) { Api.civRemoveFavorite(bridge, "image", i.id) }
-                loadFavs()
-            } catch (e: Exception) {
-                onToast(e.message?.take(60) ?: "失败")
-            }
+            val (ms, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            val kept = is.filterNot { it.optLong("id") == i.id }
+            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, kept) }
+            loadFavs()
         }
     }
 
@@ -490,6 +537,9 @@ fun ImageFeed(
         if (error.isNotBlank()) {
             Text(error, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+        } else if (cachedAt > 0 && !loading) {
+            Text("缓存 · " + timeAgo(cachedAt), Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
         }
         if (savedActive) {
             if (favs.isEmpty()) {
@@ -679,13 +729,18 @@ fun ModelDetail(
     }
 }
 
-// 反推用：从桥接图片路径里取回 Civitai 原始图片地址
-fun originalImageUrl(path: String): String {
-    if (path.startsWith("http")) return path
-    return try {
-        android.net.Uri.parse(path).getQueryParameter("u") ?: ""
-    } catch (_: Exception) {
-        ""
+// 反推用：取回 Civitai 原始图片地址
+fun originalImageUrl(path: String): String = Civ.originalUrl(path)
+
+// 缓存时间显示
+private fun timeAgo(ts: Long): String {
+    if (ts <= 0) return ""
+    val diff = (System.currentTimeMillis() - ts) / 1000
+    return when {
+        diff < 60 -> "刚刚"
+        diff < 3600 -> "${diff / 60} 分钟前"
+        diff < 86400 -> "${diff / 3600} 小时前"
+        else -> SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date(ts))
     }
 }
 
@@ -696,6 +751,7 @@ fun AppImagePicker(
     onPick: (Api.CivImage) -> Unit,
     onClose: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
     var nextCursor by remember { mutableStateOf("") }
@@ -708,10 +764,13 @@ fun AppImagePicker(
         loading = true
         scope.launch {
             try {
-                val (list, next) = withContext(Dispatchers.IO) { Api.civImages(bridge, cur) }
+                val (list, next) = withContext(Dispatchers.IO) { Civ.fetchImages(cur) }
                 items = if (append) items + list.filter { n -> items.none { it.id == n.id } } else list
                 nextCursor = next
                 hasMore = next.isNotBlank()
+                withContext(Dispatchers.IO) {
+                    Civ.saveCache(ctx, "images", items.map { imageJson(it) }, nextCursor)
+                }
             } catch (_: Exception) {
             } finally {
                 loading = false
@@ -719,13 +778,9 @@ fun AppImagePicker(
         }
     }
 
-    LaunchedEffect(bridge) {
-        if (bridge.isBlank()) return@LaunchedEffect
-        try {
-            val f = withContext(Dispatchers.IO) { Api.civFavorites(bridge) }
-            if (f.images.isNotEmpty()) items = f.images
-        } catch (_: Exception) {
-        }
+    LaunchedEffect(Unit) {
+        val (_, is) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+        if (is.isNotEmpty()) items = is.map { imageFrom(it) }
         load("", true)
     }
 
