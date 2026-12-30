@@ -432,7 +432,7 @@ fun MainScreen() {
                                 val bytes = withContext(Dispatchers.IO) { Api.fetchImage(base, path) }
                                 result = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) to name
                                 progress = "完成"
-                            } else if (st.texts.isNotEmpty()) {
+                            } else if (st.texts.isNotEmpty() && isTagger) {
                                 val tags = st.texts.joinToString(", ").trim()
                                 prompt = tags
                                 Store.setPrompt(ctx, tags)
