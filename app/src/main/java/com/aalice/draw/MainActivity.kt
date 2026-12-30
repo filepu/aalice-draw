@@ -1,7 +1,6 @@
 package com.aalice.draw
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -50,6 +48,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -67,8 +67,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -91,12 +89,19 @@ fun MainScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var tab by remember { mutableStateOf(0) }
     var server by remember { mutableStateOf(Store.server(ctx)) }
     var serverDraft by remember { mutableStateOf(server) }
-    var showServer by remember { mutableStateOf(server.isBlank()) }
     var info by remember { mutableStateOf<Api.Info?>(null) }
     var connMsg by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
+
+    var bridge by remember { mutableStateOf(Store.bridge(ctx)) }
+    var bridgeDraft by remember { mutableStateOf(bridge) }
+    var cloud by remember { mutableStateOf<Api.CloudStatus?>(null) }
+    var cloudMsg by remember { mutableStateOf("") }
+    var cloudBusy by remember { mutableStateOf(false) }
+    var gpuSpec by remember { mutableStateOf("T4") }
 
     var prompt by remember { mutableStateOf(Store.prompt(ctx)) }
     var negative by remember { mutableStateOf("") }
@@ -128,12 +133,57 @@ fun MainScreen() {
                 server = Api.normalizeBase(url)
                 Store.setServer(ctx, server)
                 serverDraft = server
-                showServer = false
                 connMsg = "已连接 · 显存 ${i.vram ?: "?"} GB · ${i.loras.size} 个 LoRA"
             } catch (e: Exception) {
                 connMsg = "连接失败：${e.message?.take(120)}"
             } finally {
                 checking = false
+            }
+        }
+    }
+
+    fun bridgeAction(action: suspend () -> String) {
+        if (cloudBusy) return
+        if (bridge.isBlank()) {
+            cloudMsg = "请先在电脑上启动桥接服务，并填写桥接地址"
+            return
+        }
+        cloudBusy = true
+        cloudMsg = "执行中…"
+        scope.launch {
+            try {
+                cloudMsg = withContext(Dispatchers.IO) { action() }
+                try {
+                    cloud = withContext(Dispatchers.IO) { Api.cloudStatus(Api.normalizeBase(bridge)) }
+                } catch (_: Exception) {
+                }
+            } catch (e: Exception) {
+                cloudMsg = "失败：${e.message?.take(220)}"
+            } finally {
+                cloudBusy = false
+            }
+        }
+    }
+
+    fun refreshCloud(url: String = bridgeDraft) {
+        if (url.isBlank()) {
+            cloudMsg = "请填写电脑桥接地址（如 http://192.168.1.10:8899）"
+            return
+        }
+        cloudBusy = true
+        cloudMsg = "查询中…"
+        scope.launch {
+            try {
+                val normalized = Api.normalizeBase(url)
+                cloud = withContext(Dispatchers.IO) { Api.cloudStatus(normalized) }
+                bridge = normalized
+                Store.setBridge(ctx, normalized)
+                bridgeDraft = normalized
+                cloudMsg = "已刷新"
+            } catch (e: Exception) {
+                cloudMsg = "连接失败：${e.message?.take(180)}"
+            } finally {
+                cloudBusy = false
             }
         }
     }
@@ -145,8 +195,8 @@ fun MainScreen() {
             return
         }
         if (server.isBlank()) {
-            showServer = true
-            error = "请先设置服务器地址"
+            error = "请到「云服务」页填写服务器地址"
+            tab = 1
             return
         }
         error = ""
@@ -161,21 +211,22 @@ fun MainScreen() {
         pollJob = scope.launch {
             try {
                 val loras = loraStrength.map { (name, s) -> name to s }
+                val base = Api.normalizeBase(server)
                 val res = withContext(Dispatchers.IO) {
                     Api.draw(
-                        Api.normalizeBase(server), prompt.trim(), negative.trim(),
+                        base, prompt.trim(), negative.trim(),
                         preset, features.toList(), loras,
                         seedText.toLongOrNull(), width, height,
                     )
                 }
                 progress = "已提交 · seed ${res.seed}，等待出图…"
-                DrawService.start(ctx, Api.normalizeBase(server), res.promptId)
+                DrawService.start(ctx, base, res.promptId)
                 var ticks = 0
                 while (isActive) {
                     delay(3000)
                     val st = withContext(Dispatchers.IO) {
-                        if (ticks % 3 == 0) Api.pickerConfirm(Api.normalizeBase(server))
-                        Api.status(Api.normalizeBase(server), res.promptId)
+                        if (ticks % 3 == 0) Api.pickerConfirm(base)
+                        Api.status(base, res.promptId)
                     }
                     ticks++
                     when (st.state) {
@@ -184,11 +235,8 @@ fun MainScreen() {
                             val name = st.images.firstOrNull()?.second ?: "aalice.png"
                             if (path != null) {
                                 progress = "下载图片…"
-                                val bytes = withContext(Dispatchers.IO) {
-                                    Api.fetchImage(Api.normalizeBase(server), path)
-                                }
-                                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                result = bmp to name
+                                val bytes = withContext(Dispatchers.IO) { Api.fetchImage(base, path) }
+                                result = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) to name
                                 progress = "完成 · seed ${res.seed}"
                             } else {
                                 error = "任务完成但没有输出图片"
@@ -220,7 +268,8 @@ fun MainScreen() {
                     Column {
                         Text("Aaalice 画图", fontWeight = FontWeight.Bold)
                         Text(
-                            if (busy) progress else (connMsg.ifBlank { "v1.7 · 手机端" }),
+                            if (tab == 0) (if (busy) progress else (connMsg.ifBlank { "v1.7 · 手机端" }))
+                            else "云算力与连接设置",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                             maxLines = 1,
@@ -238,273 +287,426 @@ fun MainScreen() {
                             Icon(Icons.Filled.Refresh, contentDescription = "停止")
                         }
                     }
-                    IconButton(onClick = {
-                        serverDraft = server
-                        showServer = !showServer
-                    }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "服务器设置")
+                    IconButton(onClick = { tab = 1 }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "云服务")
                     }
                 },
             )
         },
     ) { pad ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (showServer) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("服务器地址", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text(
-                            "在电脑上开机并分享 8199 端口后，把得到的链接粘贴到这里。只保存地址，不保存任何账号密码。",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                        )
-                        OutlinedTextField(
-                            value = serverDraft,
-                            onValueChange = { serverDraft = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("https://xxxx.cloudstudio.run") },
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { testConnection() }, enabled = !checking) {
-                                Text(if (checking) "测试中…" else "测试并保存")
-                            }
-                            if (server.isNotBlank()) {
-                                OutlinedButton(onClick = { showServer = false }) { Text("取消") }
-                            }
+        Column(modifier = Modifier.fillMaxSize().padding(pad)) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("画图") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("云服务") })
+            }
+            if (tab == 0) {
+                DrawTab(
+                    server = server,
+                    prompt = prompt, onPrompt = { prompt = it },
+                    negative = negative, onNegative = { negative = it },
+                    preset = preset, onPreset = { preset = it },
+                    info = info,
+                    features = features, onFeatures = { features = it },
+                    loraStrength = loraStrength, onLoraStrength = { loraStrength = it },
+                    seedText = seedText, onSeedText = { seedText = it },
+                    width = width, onWidth = { width = it },
+                    height = height, onHeight = { height = it },
+                    showAdvanced = showAdvanced, onShowAdvanced = { showAdvanced = it },
+                    busy = busy, progress = progress, error = error,
+                    result = result, onResult = { result = it },
+                    onGoCloud = { tab = 1 },
+                    onDraw = { startDraw() },
+                )
+            } else {
+                CloudTab(
+                    server = server, serverDraft = serverDraft, onServerDraft = { serverDraft = it },
+                    connMsg = connMsg, checking = checking, onTestServer = { testConnection() },
+                    bridge = bridge, bridgeDraft = bridgeDraft, onBridgeDraft = { bridgeDraft = it },
+                    cloud = cloud, cloudMsg = cloudMsg, cloudBusy = cloudBusy,
+                    gpuSpec = gpuSpec, onGpuSpec = { gpuSpec = it },
+                    onRefresh = { refreshCloud() },
+                    onSignin = { bridgeAction { Api.cloudSignin(Api.normalizeBase(bridge)) } },
+                    onPower = { on ->
+                        bridgeAction { Api.cloudPower(Api.normalizeBase(bridge), on) }
+                    },
+                    onGpu = { bridgeAction { Api.cloudGpu(Api.normalizeBase(bridge), gpuSpec) } },
+                    onLink = {
+                        bridgeAction {
+                            val url = Api.cloudLink(Api.normalizeBase(bridge), 8199)
+                            server = url
+                            Store.setServer(ctx, url)
+                            serverDraft = url
+                            "已获取端口链接并填入服务器地址"
                         }
-                    }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DrawTab(
+    server: String,
+    prompt: String, onPrompt: (String) -> Unit,
+    negative: String, onNegative: (String) -> Unit,
+    preset: String, onPreset: (String) -> Unit,
+    info: Api.Info?,
+    features: Set<String>, onFeatures: (Set<String>) -> Unit,
+    loraStrength: Map<String, Float>, onLoraStrength: (Map<String, Float>) -> Unit,
+    seedText: String, onSeedText: (String) -> Unit,
+    width: Int, onWidth: (Int) -> Unit,
+    height: Int, onHeight: (Int) -> Unit,
+    showAdvanced: Boolean, onShowAdvanced: (Boolean) -> Unit,
+    busy: Boolean, progress: String, error: String,
+    result: Pair<Bitmap, String>?, onResult: (Pair<Bitmap, String>?) -> Unit,
+    onGoCloud: () -> Unit,
+    onDraw: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (server.isBlank()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                TextButton(onClick = onGoCloud, modifier = Modifier.fillMaxWidth()) {
+                    Text("尚未设置服务器地址，点此前往「云服务」页")
                 }
             }
+        }
 
-            // 结果图优先展示
-            val r = result
-            if (r != null) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("出图结果", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Image(
-                            bitmap = r.first.asImageBitmap(),
-                            contentDescription = "生成图片",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 180.dp, max = 520.dp),
-                            contentScale = ContentScale.Fit,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        try {
-                                            val uri = withContext(Dispatchers.IO) {
-                                                Store.saveToGallery(ctx, r.first, r.second)
-                                            }
-                                            Toast.makeText(ctx, "已保存到相册", Toast.LENGTH_SHORT).show()
-                                            val share = Intent(Intent.ACTION_SEND).apply {
-                                                type = "image/png"
-                                                putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse(uri))
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                            ctx.startActivity(Intent.createChooser(share, "分享图片"))
-                                        } catch (e: Exception) {
-                                            Toast.makeText(ctx, "保存失败：${e.message}", Toast.LENGTH_LONG).show()
+        val r = result
+        if (r != null) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("出图结果", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Image(
+                        bitmap = r.first.asImageBitmap(),
+                        contentDescription = "生成图片",
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 520.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    try {
+                                        val uri = withContext(Dispatchers.IO) {
+                                            Store.saveToGallery(ctx, r.first, r.second)
                                         }
+                                        Toast.makeText(ctx, "已保存到相册", Toast.LENGTH_SHORT).show()
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "image/png"
+                                            putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse(uri))
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        ctx.startActivity(Intent.createChooser(share, "分享图片"))
+                                    } catch (e: Exception) {
+                                        Toast.makeText(ctx, "保存失败：${e.message}", Toast.LENGTH_LONG).show()
                                     }
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Filled.Download, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("保存 / 分享")
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("保存 / 分享")
+                        }
+                        OutlinedButton(onClick = { onResult(null) }) { Text("收起") }
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = prompt,
+            onValueChange = onPrompt,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp),
+            label = { Text("提示词（正向）") },
+            placeholder = { Text("1girl, ...") },
+            enabled = !busy,
+        )
+
+        SectionTitle("底模预设")
+        val presetList = info?.presets ?: listOf(
+            "anima-turbo" to "Anima Turbo (默认)",
+            "anima" to "Anima 普通",
+            "krea2" to "Krea2 Turbo",
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((id, label) in presetList) {
+                FilterChip(
+                    selected = preset == id,
+                    onClick = { onPreset(id) },
+                    label = { Text(label, fontSize = 12.sp) },
+                    modifier = Modifier.weight(1f),
+                    enabled = !busy,
+                )
+            }
+        }
+
+        val loras = info?.loras ?: emptyList()
+        SectionTitle("LoRA${if (loras.isEmpty()) "（连接后加载）" else " · 已选 ${loraStrength.size}"}")
+        if (loras.isEmpty()) {
+            Text(
+                "连接服务器后这里会列出全部可用 LoRA",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+            )
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (name in loras) {
+                    val selected = loraStrength.containsKey(name)
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (selected) MaterialTheme.colorScheme.surfaceVariant
+                            else MaterialTheme.colorScheme.surface,
+                        ),
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        onLoraStrength(loraStrength.toMutableMap().apply {
+                                            if (selected) remove(name) else put(name, 0.85f)
+                                        })
+                                    },
+                                    label = { Text(name.substringAfterLast('/'), fontSize = 12.sp) },
+                                    enabled = !busy,
+                                )
+                                if (selected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "%.2f".format(loraStrength[name] ?: 0.85f),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
-                            OutlinedButton(onClick = { result = null }) { Text("收起") }
+                            if (selected) {
+                                Slider(
+                                    value = loraStrength[name] ?: 0.85f,
+                                    onValueChange = {
+                                        onLoraStrength(loraStrength.toMutableMap().apply { put(name, it) })
+                                    },
+                                    valueRange = 0f..1.5f,
+                                    enabled = !busy,
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
 
-            // 提示词
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp),
-                label = { Text("提示词（正向）") },
-                placeholder = { Text("1girl, ...") },
-                enabled = !busy,
-            )
-
-            // 预设
-            SectionTitle("底模预设")
-            val presetList = info?.presets ?: listOf(
-                "anima-turbo" to "Anima Turbo (默认)",
-                "anima" to "Anima 普通",
-                "krea2" to "Krea2 Turbo",
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for ((id, label) in presetList) {
+        SectionTitle("增强功能（可多选）")
+        val featureList = info?.features ?: listOf("双采样", "潜空间放大", "脸部细化", "SeedVR2", "图像反推")
+        featureList.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (f in row) {
                     FilterChip(
-                        selected = preset == id,
-                        onClick = { preset = id },
-                        label = { Text(label, fontSize = 12.sp) },
+                        selected = features.contains(f),
+                        onClick = {
+                            onFeatures(if (features.contains(f)) features - f else features + f)
+                        },
+                        label = { Text(f, fontSize = 12.sp) },
                         modifier = Modifier.weight(1f),
                         enabled = !busy,
                     )
                 }
             }
-
-            // LoRA
-            val loras = info?.loras ?: emptyList()
-            SectionTitle("LoRA${if (loras.isEmpty()) "（连接后加载）" else " · 已选 ${loraStrength.size}"}")
-            if (loras.isEmpty()) {
-                Text(
-                    "连接服务器后这里会列出全部可用 LoRA",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                )
-            } else {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (name in loras) {
-                        val selected = loraStrength.containsKey(name)
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (selected) MaterialTheme.colorScheme.surfaceVariant
-                                else MaterialTheme.colorScheme.surface,
-                            ),
-                        ) {
-                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            loraStrength = loraStrength.toMutableMap().apply {
-                                                if (selected) remove(name) else put(name, 0.85f)
-                                            }
-                                        },
-                                        label = { Text(name.substringAfterLast('/'), fontSize = 12.sp) },
-                                        enabled = !busy,
-                                    )
-                                    if (selected) {
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            "%.2f".format(loraStrength[name] ?: 0.85f),
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-                                if (selected) {
-                                    Slider(
-                                        value = loraStrength[name] ?: 0.85f,
-                                        onValueChange = {
-                                            loraStrength = loraStrength.toMutableMap().apply { put(name, it) }
-                                        },
-                                        valueRange = 0f..1.5f,
-                                        enabled = !busy,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 功能开关
-            SectionTitle("增强功能（可多选）")
-            val featureList = info?.features ?: listOf("双采样", "潜空间放大", "脸部细化", "SeedVR2", "图像反推")
-            featureList.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (f in row) {
-                        FilterChip(
-                            selected = features.contains(f),
-                            onClick = {
-                                features = if (features.contains(f)) features - f else features + f
-                            },
-                            label = { Text(f, fontSize = 12.sp) },
-                            modifier = Modifier.weight(1f),
-                            enabled = !busy,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-            }
-
-            // 高级项
-            TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                Icon(
-                    if (showAdvanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = null,
-                )
-                Text("高级选项（负向提示词 / 种子 / 尺寸）")
-            }
-            if (showAdvanced) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = negative,
-                        onValueChange = { negative = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("负向提示词（留空用默认）") },
-                        enabled = !busy,
-                    )
-                    OutlinedTextField(
-                        value = seedText,
-                        onValueChange = { seedText = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("种子（留空随机）") },
-                        enabled = !busy,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = width.toString(),
-                            onValueChange = { width = it.toIntOrNull() ?: 1024 },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("宽") },
-                            enabled = !busy,
-                        )
-                        OutlinedTextField(
-                            value = height.toString(),
-                            onValueChange = { height = it.toIntOrNull() ?: 1536 },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("高") },
-                            enabled = !busy,
-                        )
-                    }
-                }
-            }
-
-            if (error.isNotBlank()) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 12.sp)
-                }
-            }
-
-            Button(
-                onClick = { startDraw() },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                enabled = !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text("画图进行中…")
-                } else {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("开始画图", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(6.dp))
         }
+
+        TextButton(onClick = { onShowAdvanced(!showAdvanced) }) {
+            Icon(
+                if (showAdvanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null,
+            )
+            Text("高级选项（负向提示词 / 种子 / 尺寸）")
+        }
+        if (showAdvanced) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = negative, onValueChange = onNegative,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("负向提示词（留空用默认）") }, enabled = !busy,
+                )
+                OutlinedTextField(
+                    value = seedText, onValueChange = onSeedText,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("种子（留空随机）") }, enabled = !busy,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = width.toString(),
+                        onValueChange = { onWidth(it.toIntOrNull() ?: 1024) },
+                        modifier = Modifier.weight(1f), label = { Text("宽") }, enabled = !busy,
+                    )
+                    OutlinedTextField(
+                        value = height.toString(),
+                        onValueChange = { onHeight(it.toIntOrNull() ?: 1536) },
+                        modifier = Modifier.weight(1f), label = { Text("高") }, enabled = !busy,
+                    )
+                }
+            }
+        }
+
+        if (error.isNotBlank()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 12.sp)
+            }
+        }
+
+        Button(
+            onClick = onDraw,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            enabled = !busy,
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("画图进行中…")
+            } else {
+                Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("开始画图", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CloudTab(
+    server: String, serverDraft: String, onServerDraft: (String) -> Unit,
+    connMsg: String, checking: Boolean, onTestServer: () -> Unit,
+    bridge: String, bridgeDraft: String, onBridgeDraft: (String) -> Unit,
+    cloud: Api.CloudStatus?, cloudMsg: String, cloudBusy: Boolean,
+    gpuSpec: String, onGpuSpec: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onSignin: () -> Unit,
+    onPower: (Boolean) -> Unit,
+    onGpu: () -> Unit,
+    onLink: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("凭据只留在电脑上", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    "签到、查机时、切 GPU 需要 Cloud Studio 登录 Cookie。App 不保存 Cookie 或账号密码；请在电脑上运行 mobile_bridge.py，此处只填它的局域网地址。",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                )
+            }
+        }
+
+        // 电脑桥接地址
+        SectionTitle("电脑桥接地址")
+        OutlinedTextField(
+            value = bridgeDraft, onValueChange = onBridgeDraft,
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            placeholder = { Text("http://192.168.1.10:8899") },
+            label = { Text("本机桥接服务地址") },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onRefresh, enabled = !cloudBusy) {
+                Text(if (cloudBusy) "处理中…" else "保存并刷新状态")
+            }
+        }
+
+        // 状态
+        SectionTitle("云算力状态")
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusLine("剩余机时", if (cloud?.remainingHours != null) "%.4f 小时".format(cloud.remainingHours) else "—")
+                StatusLine("容器状态", cloud?.container ?: "—")
+                StatusLine("签到状态", cloud?.signinText?.ifBlank { "—" } ?: "—")
+                StatusLine("当前地址", if (server.isBlank()) "未设置" else server)
+            }
+        }
+
+        // 操作
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onSignin, enabled = !cloudBusy, modifier = Modifier.weight(1f)) {
+                Text("签到领机时")
+            }
+            OutlinedButton(onClick = { onPower(true) }, enabled = !cloudBusy) { Text("开机") }
+            OutlinedButton(onClick = { onPower(false) }, enabled = !cloudBusy) { Text("关机") }
+        }
+
+        // GPU 切换
+        SectionTitle("切换 GPU")
+        val specs = cloud?.specs?.ifEmpty { listOf("T4", "2核4G") } ?: listOf("T4", "2核4G")
+        specs.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (s in row) {
+                    FilterChip(
+                        selected = gpuSpec == s,
+                        onClick = { onGpuSpec(s) },
+                        label = { Text(s, fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        OutlinedButton(onClick = onGpu, enabled = !cloudBusy, modifier = Modifier.fillMaxWidth()) {
+            Text("切换到 $gpuSpec（会重启容器）")
+        }
+
+        // 服务器地址
+        SectionTitle("画图服务器地址")
+        OutlinedTextField(
+            value = serverDraft, onValueChange = onServerDraft,
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            placeholder = { Text("https://xxxx.cloudstudio.run") },
+            label = { Text("容器 8199 端口分享链接") },
+        )
+        Text(
+            connMsg.ifBlank { "点「测试并保存」验证连通；也可由下方按钮自动获取" },
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onTestServer, enabled = !checking, modifier = Modifier.weight(1f)) {
+                Text(if (checking) "测试中…" else "测试并保存")
+            }
+            OutlinedButton(onClick = onLink, enabled = !cloudBusy) { Text("自动获取") }
+        }
+
+        if (cloudMsg.isNotBlank()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Text(cloudMsg, Modifier.padding(12.dp), fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+fun StatusLine(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
