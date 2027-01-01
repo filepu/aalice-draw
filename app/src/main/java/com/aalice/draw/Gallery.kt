@@ -55,7 +55,7 @@ import kotlinx.coroutines.withContext
 /**
  * Booru 画廊（danbooru / gelbooru / safebooru / aitag）。
  *
- * 走容器内 ComfyUI 插件的 /aaalice/booru-gallery/*，由 Flask 后端转发：
+ * 走容器内 ComfyUI 插件的 booru-gallery 路由，由 Flask 后端转发：
  *  - 容器出站必须带 mihomo 代理，否则画廊全挂；
  *  - 缩略图走 /api/gallery/media 的磁盘缓存代理，手机只连容器链接；
  *  - 标签汉化走 autocomplete-plus，密钥只在容器本地。

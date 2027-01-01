@@ -618,13 +618,13 @@ fun MainScreen() {
                 NavigationBarItem(
                     selected = tab == TAB_GALLERY,
                     onClick = { tab = TAB_GALLERY },
-                    icon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
+                    icon = { Icon(Icons.Filled.Photo, contentDescription = null) },
                     label = { Text("画廊") },
                 )
                 NavigationBarItem(
                     selected = tab == TAB_IMAGES,
                     onClick = { tab = TAB_IMAGES },
-                    icon = { Icon(Icons.Filled.Image, contentDescription = null) },
+                    icon = { Icon(Icons.Filled.Star, contentDescription = null) },
                     label = { Text("图片") },
                 )
                 NavigationBarItem(

@@ -550,9 +550,9 @@ object Api {
         return out
     }
 
-    private fun galleryQuery(source: String, extra: List<Pair<String, String>>): String {
+    private fun galleryQuery(source: String, parts: List<String>): String {
         val p = mutableListOf("source=" + java.net.URLEncoder.encode(source, "UTF-8"))
-        for ((k, v) in extra) p.add("$k=" + java.net.URLEncoder.encode(v, "UTF-8"))
+        p.addAll(parts)
         return p.joinToString("&")
     }
 
@@ -585,7 +585,9 @@ object Api {
     }
 
     fun galleryDetail(base: String, source: String, postId: String): BooruPost {
-        val o = JSONObject(get(base, "/api/gallery/detail?" + galleryQuery(source, listOf("postId" to postId))))
+        val o = JSONObject(
+            get(base, "/api/gallery/detail?" + galleryQuery(source, listOf("postId=" + java.net.URLEncoder.encode(postId, "UTF-8"))))
+        )
         if (o.has("error")) throw pluginError(o, "详情获取失败")
         return booruPost(o)
     }
