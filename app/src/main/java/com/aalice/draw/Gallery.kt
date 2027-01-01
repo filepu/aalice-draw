@@ -104,8 +104,8 @@ fun GalleryTab(
         scope.launch {
             try {
                 var usedContainer = false
+                var directErr: Exception? = null
                 val page = withContext(Dispatchers.IO) {
-                    var directErr: Exception? = null
                     val direct = try {
                         if (mode == 0) {
                             Booru.search(source, submittedQuery, rating, sort, useCursor, 30, useRandom)
@@ -120,10 +120,15 @@ fun GalleryTab(
                         direct
                     } else if (server.isNotBlank()) {
                         usedContainer = true
-                        if (mode == 0) {
-                            Api.gallerySearch(server, source, submittedQuery, rating, sort, useCursor, 30, useRandom)
-                        } else {
-                            Api.galleryRanking(server, source, period, rating, useCursor, 30)
+                        try {
+                            if (mode == 0) {
+                                Api.gallerySearch(server, source, submittedQuery, rating, sort, useCursor, 30, useRandom)
+                            } else {
+                                Api.galleryRanking(server, source, period, rating, useCursor, 30)
+                            }
+                        } catch (e: Exception) {
+                            val d = directErr?.message?.take(40) ?: "?"
+                            throw java.io.IOException("直连失败($d)；容器代理也失败(${e.message?.take(40)})")
                         }
                     } else {
                         throw directErr ?: java.io.IOException("加载失败")

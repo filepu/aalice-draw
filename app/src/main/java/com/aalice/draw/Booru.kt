@@ -51,8 +51,10 @@ object Booru {
         ),
     )
 
-    // aitag 对非浏览器 UA 返回 403，统一用移动浏览器 UA
-    private const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    // UA 按站点区分：danbooru 在 Cloudflare 后面，浏览器 UA 会触发人机验证（403 Just a moment），
+    // 必须用非浏览器 UA；aitag 反之，需要浏览器 UA + Referer。
+    private const val UA_APP = "StarDraw/1.20 (Android)"
+    private const val UA_BROWSER = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -63,10 +65,11 @@ object Booru {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     private fun get(url: String): String {
+        val aiTag = url.contains("aitag.win")
         val b = Request.Builder().url(url)
-            .header("User-Agent", UA)
+            .header("User-Agent", if (aiTag) UA_BROWSER else UA_APP)
             .header("Accept", "application/json, */*")
-        if (url.contains("aitag.win")) b.header("Referer", "https://aitag.win/")
+        if (aiTag) b.header("Referer", "https://aitag.win/")
         val req = b.get().build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
