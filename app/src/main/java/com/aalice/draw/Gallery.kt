@@ -1,5 +1,7 @@
 package com.aalice.draw
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,12 +41,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,10 +60,9 @@ import kotlinx.coroutines.withContext
 /**
  * Booru 画廊（danbooru / gelbooru / safebooru / aitag）。
  *
- * 走容器内 ComfyUI 插件的 booru-gallery 路由，由 Flask 后端转发：
- *  - 容器出站必须带 mihomo 代理，否则画廊全挂；
- *  - 缩略图走 /api/gallery/media 的磁盘缓存代理，手机只连容器链接；
- *  - 标签汉化走 autocomplete-plus，密钥只在容器本地。
+ * 浏览不依赖容器/桥接：手机先直连 Booru 站点（Booru.kt），失败才回落到容器
+ * 的 /api/gallery/* 代理；缩略图同样先直连 CDN，失败再走容器媒体代理。
+ * 只有「标签汉化」「AI 图片分析」这类需要 LLM 的能力才依赖容器在线。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,12 +72,12 @@ fun GalleryTab(
     onToast: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var sources by remember { mutableStateOf<List<Api.BooruSource>>(emptyList()) }
+    val sources = Booru.SOURCES
     var source by remember { mutableStateOf("danbooru") }
     var mode by remember { mutableStateOf(0) } // 0=搜索 1=排行
     var query by remember { mutableStateOf("") }
     var submittedQuery by remember { mutableStateOf("") }
-    var rating by remember { mutableStateOf("g") }
+    var rating by remember { mutableStateOf("general") }
     var sort by remember { mutableStateOf("latest") }
     var period by remember { mutableStateOf("day") }
     var random by remember { mutableStateOf(false) }
@@ -83,6 +87,7 @@ fun GalleryTab(
     var ended by remember { mutableStateOf(true) }
     var loading by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
+    var route by remember { mutableStateOf("") }
     var detail by remember { mutableStateOf<Api.BooruPost?>(null) }
     var detailZh by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var vlmText by remember { mutableStateOf("") }
@@ -91,26 +96,40 @@ fun GalleryTab(
     val cur = sources.firstOrNull { it.id == source }
 
     fun load(reset: Boolean = true) {
-        if (server.isBlank()) {
-            msg = "未设置服务器，请先在「云服务」获取链接"
-            return
-        }
         if (loading) return
         val useCursor = if (reset) "" else cursor
+        val useRandom = random && reset
         loading = true
         msg = ""
         scope.launch {
             try {
+                var usedContainer = false
                 val page = withContext(Dispatchers.IO) {
-                    if (mode == 0) {
-                        Api.gallerySearch(
-                            server, source, submittedQuery, rating, sort,
-                            useCursor, random = random && reset,
-                        )
+                    var directErr: Exception? = null
+                    val direct = try {
+                        if (mode == 0) {
+                            Booru.search(source, submittedQuery, rating, sort, useCursor, 30, useRandom)
+                        } else {
+                            Booru.ranking(source, period, useCursor, 30)
+                        }
+                    } catch (e: Exception) {
+                        directErr = e
+                        null
+                    }
+                    if (direct != null) {
+                        direct
+                    } else if (server.isNotBlank()) {
+                        usedContainer = true
+                        if (mode == 0) {
+                            Api.gallerySearch(server, source, submittedQuery, rating, sort, useCursor, 30, useRandom)
+                        } else {
+                            Api.galleryRanking(server, source, period, rating, useCursor, 30)
+                        }
                     } else {
-                        Api.galleryRanking(server, source, period, rating, useCursor)
+                        throw directErr ?: java.io.IOException("加载失败")
                     }
                 }
+                route = if (usedContainer) "容器代理" else "直连"
                 posts = if (reset) page.posts else posts + page.posts
                 cursor = page.nextCursor
                 ended = page.ended || page.nextCursor.isBlank() || (mode == 0 && random)
@@ -130,7 +149,14 @@ fun GalleryTab(
         if (post.tags.isEmpty() && post.id.isNotBlank()) {
             scope.launch {
                 try {
-                    val d = withContext(Dispatchers.IO) { Api.galleryDetail(server, post.source, post.id) }
+                    val d = withContext(Dispatchers.IO) {
+                        try {
+                            Booru.detail(post.source, post.id)
+                        } catch (e: Exception) {
+                            if (server.isBlank()) throw e
+                            Api.galleryDetail(server, post.source, post.id)
+                        }
+                    }
                     detail = d
                 } catch (e: Exception) {
                     onToast("详情失败：${e.message?.take(50)}")
@@ -145,6 +171,10 @@ fun GalleryTab(
             onToast("无标签")
             return
         }
+        if (server.isBlank()) {
+            onToast("标签汉化需要容器在线")
+            return
+        }
         scope.launch {
             try {
                 detailZh = withContext(Dispatchers.IO) { Api.galleryTranslate(server, all.take(80)) }
@@ -155,6 +185,10 @@ fun GalleryTab(
     }
 
     fun analyze(post: Api.BooruPost) {
+        if (server.isBlank()) {
+            onToast("AI 分析需要容器在线")
+            return
+        }
         val img = post.preview.ifBlank { post.sample }.ifBlank { post.media }
         if (img.isBlank()) {
             onToast("无图片地址")
@@ -172,24 +206,14 @@ fun GalleryTab(
         }
     }
 
-    LaunchedEffect(server) {
-        sources = emptyList()
+    LaunchedEffect(Unit) {
         posts = emptyList()
         msg = ""
-        if (server.isBlank()) return@LaunchedEffect
-        try {
-            val list = withContext(Dispatchers.IO) { Api.gallerySources(server) }
-            sources = list
-            if (list.isNotEmpty() && list.none { it.id == source }) {
-                source = list.first().id
-            }
-            cur?.ratings?.let { rs -> if (rs.isNotEmpty() && !rs.contains(rating)) rating = rs.first() }
-            cur?.sorts?.let { ss -> if (ss.isNotEmpty() && !ss.contains(sort)) sort = ss.first() }
-            cur?.periods?.let { ps -> if (ps.isNotEmpty() && !ps.contains(period)) period = ps.first() }
-            load(true)
-        } catch (e: Exception) {
-            msg = "画廊不可用：${e.message?.take(80)}"
-        }
+        route = ""
+        rating = cur?.ratings?.firstOrNull().orEmpty()
+        sort = cur?.sorts?.firstOrNull().orEmpty()
+        period = cur?.periods?.firstOrNull().orEmpty()
+        load(true)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -199,13 +223,12 @@ fun GalleryTab(
         ) {
             // 图源
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val list = sources.ifEmpty { listOf(Api.BooruSource("danbooru", "danbooru")) }
-                for (s in list) {
+                for (s in sources) {
                     FilterChip(
                         selected = source == s.id,
                         onClick = {
                             source = s.id
-                            rating = if (s.ratings.contains("g")) "g" else s.ratings.firstOrNull().orEmpty()
+                            rating = s.ratings.firstOrNull().orEmpty()
                             sort = s.sorts.firstOrNull().orEmpty()
                             period = s.periods.firstOrNull().orEmpty()
                             posts = emptyList()
@@ -253,17 +276,22 @@ fun GalleryTab(
                         Text("搜", fontSize = 12.sp)
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (cur?.ratings ?: listOf("g", "s")).take(4).forEach { r ->
-                        FilterChip(
-                            selected = rating == r, onClick = { rating = r; posts = emptyList(); load(true) },
-                            label = { Text(r.uppercase(), fontSize = 11.sp) }, modifier = Modifier.weight(1f),
-                        )
+                val ratings = cur?.ratings.orEmpty()
+                if (ratings.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ratings.take(4).forEach { r ->
+                            FilterChip(
+                                selected = rating == r, onClick = { rating = r; posts = emptyList(); load(true) },
+                                label = { Text(r.take(1).uppercase(), fontSize = 11.sp) }, modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (source == "danbooru") {
+                            FilterChip(
+                                selected = random, onClick = { random = !random; posts = emptyList(); load(true) },
+                                label = { Text("随机", fontSize = 11.sp) }, modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
-                    FilterChip(
-                        selected = random, onClick = { random = !random; posts = emptyList(); load(true) },
-                        label = { Text("随机", fontSize = 11.sp) }, modifier = Modifier.weight(1f),
-                    )
                 }
                 val sorts = cur?.sorts?.take(3) ?: listOf("latest", "score")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -288,8 +316,17 @@ fun GalleryTab(
                     }
                 }
             }
-            if (msg.isNotBlank()) {
-                Text(msg, fontSize = 11.sp, color = MaterialTheme.colorScheme.error, maxLines = 2)
+            if (msg.isNotBlank() || route.isNotBlank()) {
+                Text(
+                    listOf(
+                        if (route.isNotBlank()) "线路：$route" else "",
+                        msg,
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                    fontSize = 11.sp,
+                    color = if (msg.isNotBlank()) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    maxLines = 2,
+                )
             }
         }
 
@@ -302,10 +339,8 @@ fun GalleryTab(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("暂无内容", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                        if (server.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = { load(true) }) { Text("加载") }
-                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { load(true) }) { Text("加载") }
                     }
                 }
             } else {
@@ -318,14 +353,13 @@ fun GalleryTab(
                 ) {
                     items(posts.size) { idx ->
                         val p = posts[idx]
-                        val thumb = Api.galleryMediaUrl(server, p.source, p.preview)
                         Card(
                             modifier = Modifier.clickable { loadDetail(p) },
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         ) {
                             Column {
-                                CivImage(
-                                    bridge = "", path = thumb,
+                                GalleryImage(
+                                    server = server, source = p.source, url = p.preview,
                                     modifier = Modifier.fillMaxWidth().height(170.dp),
                                     scale = ContentScale.Crop,
                                 )
@@ -363,9 +397,9 @@ fun GalleryTab(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val img = Api.galleryMediaUrl(server, d.source, d.preview.ifBlank { d.sample }.ifBlank { d.media })
-                    CivImage(
-                        bridge = "", path = img,
+                    GalleryImage(
+                        server = server, source = d.source,
+                        url = d.preview.ifBlank { d.sample }.ifBlank { d.media },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 360.dp),
                         scale = ContentScale.Fit,
                     )
@@ -416,6 +450,41 @@ fun GalleryTab(
                 }
             },
         )
+    }
+}
+
+/** 画廊图片：先直连 CDN（有本地磁盘缓存），失败且容器可用时再走容器媒体代理。 */
+@Composable
+fun GalleryImage(
+    server: String,
+    source: String,
+    url: String,
+    modifier: Modifier,
+    scale: ContentScale = ContentScale.Crop,
+) {
+    val ctx = LocalContext.current
+    val bmp by produceState<Bitmap?>(initialValue = null, key1 = url, key2 = server) {
+        if (url.isBlank()) return@produceState
+        value = withContext(Dispatchers.IO) {
+            try {
+                Civ.image(ctx, url, "") ?: run {
+                    if (server.isNotBlank()) {
+                        Civ.image(ctx, Api.galleryMediaUrl(server, source, url), "")
+                    } else {
+                        null
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    if (bmp != null) {
+        Image(bmp!!.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = scale)
+    } else {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
     }
 }
 
