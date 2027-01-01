@@ -154,6 +154,15 @@ object Api {
 
     // ---------- 本机桥接服务（Cookie / token 只留在本机，不进 App） ----------
 
+    data class CloudAccount(
+        val id: String = "",
+        val label: String = "",
+        val hours: Double? = null,
+        val status: String = "",
+        val signinText: String = "",
+        val rewardHours: Double? = null,
+    )
+
     data class CloudStatus(
         val container: String = "未知",
         val remainingHours: Double? = null,
@@ -169,7 +178,26 @@ object Api {
         val lastAction: String = "",
         val lastNote: String = "",
         val lastError: String = "",
+        val account: String = "",
+        val accounts: List<CloudAccount> = emptyList(),
     )
+
+    private fun parseAccounts(arr: JSONArray?): List<CloudAccount> {
+        val out = mutableListOf<CloudAccount>()
+        if (arr == null) return out
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            val h = if (a.isNull("hours")) null else a.optDouble("hours", 0.0)
+            val r = if (a.isNull("reward_hours")) null else a.optDouble("reward_hours", 0.0)
+            out.add(
+                CloudAccount(
+                    a.optString("id", ""), a.optString("label", ""), h,
+                    a.optString("status", ""), a.optString("signin_text", ""), r,
+                )
+            )
+        }
+        return out
+    }
 
     private fun bridgeCall(base: String, path: String, body: String? = null): JSONObject {
         val o = JSONObject(if (body == null) get(base, path) else post(base, path, body))
@@ -179,8 +207,9 @@ object Api {
         return o
     }
 
-    fun cloudStatus(base: String): CloudStatus {
-        val o = bridgeCall(base, "/status")
+    fun cloudStatus(base: String, account: String = ""): CloudStatus {
+        val q = if (account.isBlank()) "" else "/status?account=" + java.net.URLEncoder.encode(account, "UTF-8")
+        val o = bridgeCall(base, q.ifBlank { "/status" })
         val specs = mutableListOf<String>()
         val arr = o.optJSONArray("specs") ?: JSONArray()
         for (i in 0 until arr.length()) specs.add(arr.getString(i))
@@ -206,32 +235,45 @@ object Api {
         val reward = if (o.isNull("reward_hours")) null else o.getDouble("reward_hours")
         val curPrice = if (o.isNull("current_price")) null else o.getDouble("current_price")
         return CloudStatus(
-            o.optString("container", "未知"), hours,
-            o.optString("signin_text", ""), reward, specs, stock,
-            prices, o.optString("current_spec", ""), curPrice,
-            o.optString("phase", ""), o.optInt("elapsed", 0),
-            o.optString("last_action", ""), o.optString("last_note", ""),
-            o.optString("last_error", ""),
+            container = o.optString("container", "未知"),
+            remainingHours = hours,
+            signinText = o.optString("signin_text", ""),
+            rewardHours = reward,
+            specs = specs,
+            specStock = stock,
+            specPrices = prices,
+            currentSpec = o.optString("current_spec", ""),
+            currentPrice = curPrice,
+            phase = o.optString("phase", ""),
+            elapsed = o.optInt("elapsed", 0),
+            lastAction = o.optString("last_action", ""),
+            lastNote = o.optString("last_note", ""),
+            lastError = o.optString("last_error", ""),
+            account = o.optString("account", ""),
+            accounts = parseAccounts(o.optJSONArray("accounts")),
         )
     }
 
-    fun cloudSignin(base: String): String {
-        val o = bridgeCall(base, "/signin", "{}")
+    fun cloudAccounts(base: String): List<CloudAccount> =
+        parseAccounts(bridgeCall(base, "/accounts").optJSONArray("accounts"))
+
+    fun cloudSignin(base: String, account: String = ""): String {
+        val o = bridgeCall(base, "/signin", JSONObject().put("account", account).toString())
         return o.optString("status_text", "签到已执行")
     }
 
-    fun cloudPower(base: String, on: Boolean): String {
-        val o = bridgeCall(base, if (on) "/on" else "/off", "{}")
+    fun cloudPower(base: String, on: Boolean, account: String = ""): String {
+        val o = bridgeCall(base, if (on) "/on" else "/off", JSONObject().put("account", account).toString())
         return o.optString("status", if (on) "已开机" else "已关机")
     }
 
-    fun cloudGpu(base: String, spec: String): String {
-        val o = bridgeCall(base, "/gpu", JSONObject().put("spec", spec).toString())
+    fun cloudGpu(base: String, spec: String, account: String = ""): String {
+        val o = bridgeCall(base, "/gpu", JSONObject().put("spec", spec).put("account", account).toString())
         return o.optString("note", "已切换至 $spec")
     }
 
-    fun cloudLink(base: String, port: Int = 8199): String {
-        val o = bridgeCall(base, "/link", JSONObject().put("port", port).toString())
+    fun cloudLink(base: String, port: Int = 8199, account: String = ""): String {
+        val o = bridgeCall(base, "/link", JSONObject().put("port", port).put("account", account).toString())
         val link = o.opt("link")
         return when (link) {
             is String -> link

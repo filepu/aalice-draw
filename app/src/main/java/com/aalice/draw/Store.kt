@@ -13,6 +13,7 @@ object Store {
     private const val NAME = "aalice_draw_prefs"
     private const val KEY_SERVER = "server_url"
     private const val KEY_BRIDGE = "bridge_url"
+    private const val KEY_ACCOUNT = "cloud_account"
     private const val KEY_PROMPT = "prompt"
     private const val KEY_PRESET = "preset"
     private const val KEY_NEGATIVE = "negative"
@@ -33,6 +34,12 @@ object Store {
     fun bridge(ctx: Context): String = prefs(ctx).getString(KEY_BRIDGE, "") ?: ""
     fun setBridge(ctx: Context, url: String) {
         prefs(ctx).edit().putString(KEY_BRIDGE, url.trim()).apply()
+    }
+
+    /** 当前选用的云端账号（桥接侧容器条目名，如 aaalice_b_app）；空 = 默认账号。 */
+    fun account(ctx: Context): String = prefs(ctx).getString(KEY_ACCOUNT, "") ?: ""
+    fun setAccount(ctx: Context, id: String) {
+        prefs(ctx).edit().putString(KEY_ACCOUNT, id.trim()).apply()
     }
 
     fun prompt(ctx: Context): String = prefs(ctx).getString(KEY_PROMPT, "") ?: ""
