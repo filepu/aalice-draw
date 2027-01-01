@@ -415,7 +415,7 @@ fun GalleryTab(
                         ) {
                             Column {
                                 GalleryImage(
-                                    server = server, source = p.source, url = p.preview,
+                                    server = server, source = p.source, url = gridUrl(p),
                                     modifier = Modifier.fillMaxWidth().height(170.dp),
                                     scale = ContentScale.Crop,
                                 )
@@ -455,7 +455,7 @@ fun GalleryTab(
                 ) {
                     GalleryImage(
                         server = server, source = d.source,
-                        url = d.preview.ifBlank { d.sample }.ifBlank { d.media },
+                        url = detailUrl(d),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 360.dp),
                         scale = ContentScale.Fit,
                     )
@@ -560,6 +560,13 @@ fun GalleryImage(
         }
     }
 }
+
+/** 网格用 sample（约 512~1024px），没有才退回 180px 预览。 */
+private fun gridUrl(p: Api.BooruPost): String = p.sample.ifBlank { p.preview }
+
+/** 详情用原图（media），失败自动回退 sample / preview。 */
+private fun detailUrl(p: Api.BooruPost): String =
+    p.media.ifBlank { p.sample }.ifBlank { p.preview }
 
 private fun promptTags(p: Api.BooruPost): String {
     val order = listOf("character", "copyright", "general", "meta")
