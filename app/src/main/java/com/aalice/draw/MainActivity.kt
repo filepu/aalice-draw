@@ -84,6 +84,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val TAB_SHELF = 0
+private const val TAB_GALLERY = 1
+private const val TAB_IMAGES = 2
+private const val TAB_DRAW = 3
+private const val TAB_CLOUD = 4
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -402,7 +408,7 @@ fun MainScreen() {
     }
 
     LaunchedEffect(tab) {
-        if (tab == 2) {
+        if (tab == TAB_DRAW) {
             if (info == null && server.isNotBlank()) loadInfo()
             // LoRA 列表来自本地收藏（书架加进来的），不依赖桥接在线
             val (ms, _) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
@@ -432,7 +438,7 @@ fun MainScreen() {
             return
         }
         if (server.isBlank()) {
-            tab = 3
+            tab = TAB_CLOUD
             showAddress = true
             return
         }
@@ -539,7 +545,7 @@ fun MainScreen() {
     fun openWeb() {
         if (server.isBlank()) {
             Toast.makeText(ctx, "未设置地址", Toast.LENGTH_SHORT).show()
-            tab = 3
+            tab = TAB_CLOUD
             showAddress = true
         } else {
             ctx.startActivity(Intent(ctx, WebViewActivity::class.java).putExtra("url", server))
@@ -553,7 +559,7 @@ fun MainScreen() {
                     Text(
                         when {
                             busy -> progress
-                            tab == 2 -> connMsg.ifBlank { "星绘" }
+                            tab == TAB_DRAW -> connMsg.ifBlank { "星绘" }
                             else -> "星绘"
                         },
                         fontWeight = FontWeight.Bold,
@@ -562,12 +568,12 @@ fun MainScreen() {
                 },
                 actions = {
                     when (tab) {
-                        0 -> {
+                        TAB_SHELF -> {
                             IconButton(onClick = { shelfSearch = !shelfSearch }) {
                                 Icon(Icons.Filled.Search, contentDescription = "搜索")
                             }
                         }
-                        1 -> {
+                        TAB_IMAGES -> {
                             IconButton(onClick = { imageSaved = !imageSaved }) {
                                 Icon(
                                     if (imageSaved) Icons.Filled.Star else Icons.Outlined.Star,
@@ -590,7 +596,7 @@ fun MainScreen() {
                                 Icon(Icons.Filled.Public, contentDescription = "网页")
                             }
                             IconButton(onClick = {
-                                tab = 3
+                                tab = TAB_CLOUD
                                 showAddress = true
                                 if (cloud == null) refreshCloud(bridgeDraft, silent = true, autoPick = true)
                             }) {
@@ -604,27 +610,33 @@ fun MainScreen() {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
+                    selected = tab == TAB_SHELF,
+                    onClick = { tab = TAB_SHELF },
                     icon = { Icon(Icons.Filled.GridView, contentDescription = null) },
                     label = { Text("书架") },
                 )
                 NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.Photo, contentDescription = null) },
+                    selected = tab == TAB_GALLERY,
+                    onClick = { tab = TAB_GALLERY },
+                    icon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
+                    label = { Text("画廊") },
+                )
+                NavigationBarItem(
+                    selected = tab == TAB_IMAGES,
+                    onClick = { tab = TAB_IMAGES },
+                    icon = { Icon(Icons.Filled.Image, contentDescription = null) },
                     label = { Text("图片") },
                 )
                 NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
+                    selected = tab == TAB_DRAW,
+                    onClick = { tab = TAB_DRAW },
                     icon = { Icon(Icons.Filled.Brush, contentDescription = null) },
                     label = { Text("画图") },
                 )
                 NavigationBarItem(
-                    selected = tab == 3,
+                    selected = tab == TAB_CLOUD,
                     onClick = {
-                        tab = 3
+                        tab = TAB_CLOUD
                         if (cloud == null) refreshCloud(bridgeDraft, silent = true, autoPick = true)
                     },
                     icon = { Icon(Icons.Filled.CloudQueue, contentDescription = null) },
@@ -635,13 +647,13 @@ fun MainScreen() {
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> ModelShelf(
+                TAB_SHELF -> ModelShelf(
                     bridge = bridge,
                     searchActive = shelfSearch,
                     onSearchActiveChange = { shelfSearch = it },
                     onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
                     onOpenDraw = {
-                        tab = 2
+                        tab = TAB_DRAW
                         if (server.isNotBlank()) {
                             scope.launch {
                                 try {
@@ -652,17 +664,28 @@ fun MainScreen() {
                         }
                     },
                 )
-                1 -> ImageFeed(
+                TAB_GALLERY -> GalleryTab(
+                    server = server,
+                    onUsePrompt = {
+                        prompt = it
+                        Store.setPrompt(ctx, it)
+                        tab = TAB_DRAW
+                        Toast.makeText(ctx, "已填入提示词", Toast.LENGTH_SHORT).show()
+                    },
+                    onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
+                )
+                TAB_IMAGES -> ImageFeed(
                     bridge = bridge,
                     savedActive = imageSaved,
                     onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
                     onUsePrompt = {
                         prompt = it
                         Store.setPrompt(ctx, it)
-                        tab = 2
+                        tab = TAB_DRAW
                     },
                 )
-                2 -> DrawTab(
+                TAB_DRAW -> DrawTab(
+                    server = server,
                     bridge = bridge,
                     prompt = prompt, onPrompt = { prompt = it; Store.setPrompt(ctx, it) },
                     negative = negative, onNegative = { negative = it; Store.setNegative(ctx, it) },
@@ -720,6 +743,7 @@ fun MainScreen() {
 
 @Composable
 fun DrawTab(
+    server: String,
     bridge: String,
     prompt: String, onPrompt: (String) -> Unit,
     negative: String, onNegative: (String) -> Unit,
@@ -740,6 +764,31 @@ fun DrawTab(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var pickerOpen by remember { mutableStateOf(false) }
+    var llmBusy by remember { mutableStateOf("") }
+    var llmResult by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun runLlm(label: String, call: suspend () -> String) {
+        if (server.isBlank()) {
+            Toast.makeText(ctx, "未设置服务器", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (llmBusy.isNotBlank()) return
+        llmBusy = label
+        scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) { call() }
+                if (text.isBlank()) {
+                    Toast.makeText(ctx, "$label 无结果", Toast.LENGTH_SHORT).show()
+                } else {
+                    llmResult = label to text
+                }
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "$label 失败：${e.message?.take(50)}", Toast.LENGTH_SHORT).show()
+            } finally {
+                llmBusy = ""
+            }
+        }
+    }
     if (pickerOpen) {
         androidx.activity.compose.BackHandler { pickerOpen = false }
         AppImagePicker(
@@ -806,6 +855,57 @@ fun DrawTab(
             placeholder = { Text("1girl, ...") },
             enabled = !busy,
         )
+
+        // 提示词助手：扩写 / 翻译 / VLM 图片分析（模型与密钥只在容器本地）
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(
+                onClick = { runLlm("扩写") { Api.llmExpand(server, prompt.trim()) } },
+                enabled = !busy && prompt.isNotBlank() && llmBusy.isBlank(),
+            ) {
+                Text(if (llmBusy == "扩写") "扩写中…" else "✦ 扩写", fontSize = 12.sp)
+            }
+            TextButton(
+                onClick = { runLlm("翻译") { Api.llmTranslate(server, prompt.trim()) } },
+                enabled = !busy && prompt.isNotBlank() && llmBusy.isBlank(),
+            ) {
+                Text(if (llmBusy == "翻译") "翻译中…" else "译中文", fontSize = 12.sp)
+            }
+            TextButton(
+                onClick = { pickerOpen = true },
+                enabled = !busy,
+            ) {
+                Text(if (taggerImage.isBlank()) "选图" else "已选图", fontSize = 12.sp)
+            }
+            TextButton(
+                onClick = {
+                    val img = originalImageUrl(taggerImage)
+                    runLlm("图片分析") { Api.vlmAnalyze(server, img) }
+                },
+                enabled = !busy && taggerImage.isNotBlank() && llmBusy.isBlank(),
+            ) {
+                Text(if (llmBusy == "图片分析") "分析中…" else "看图分析", fontSize = 12.sp)
+            }
+        }
+        val lr = llmResult
+        if (lr != null) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${lr.first}结果", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(lr.second, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = {
+                            onPrompt(lr.second)
+                            llmResult = null
+                        }) { Text("替换提示词", fontSize = 12.sp) }
+                        TextButton(onClick = {
+                            onPrompt((prompt.trim() + ", " + lr.second).trim(',', ' '))
+                            llmResult = null
+                        }) { Text("追加", fontSize = 12.sp) }
+                        TextButton(onClick = { llmResult = null }) { Text("放弃", fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
 
         val presetList = info?.presets ?: listOf(
             "anima-turbo" to "Anima Turbo",

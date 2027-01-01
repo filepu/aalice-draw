@@ -441,4 +441,193 @@ object Api {
         val o = civObj(bridge, "/civitai/download?versionId=$versionId")
         return o.optString("state", "unknown")
     }
+
+    // ---------- 容器内 Booru 画廊 / 提示词助手（经 Flask 后端转发，凭据只留容器） ----------
+
+    data class PluginFlags(
+        val gallery: Boolean = false,
+        val llm: Boolean = false,
+        val translation: Boolean = false,
+    )
+
+    data class BooruSource(
+        val id: String,
+        val name: String,
+        val ratings: List<String> = emptyList(),
+        val sorts: List<String> = emptyList(),
+        val periods: List<String> = emptyList(),
+    )
+
+    data class BooruPost(
+        val id: String = "",
+        val source: String = "",
+        val preview: String = "",
+        val sample: String = "",
+        val media: String = "",
+        val postUrl: String = "",
+        val width: Int = 0,
+        val height: Int = 0,
+        val rating: String = "",
+        val score: Int = 0,
+        val favCount: Int = 0,
+        val tags: Map<String, List<String>> = emptyMap(),
+    )
+
+    data class BooruPage(
+        val posts: List<BooruPost> = emptyList(),
+        val nextCursor: String = "",
+        val ended: Boolean = true,
+        val warnings: List<String> = emptyList(),
+    )
+
+    private fun pluginError(o: JSONObject, fallback: String): IOException =
+        IOException(o.optString("message", o.optString("error", fallback)).take(160))
+
+    private fun booruPost(o: JSONObject): BooruPost {
+        val tags = mutableMapOf<String, List<String>>()
+        val t = o.optJSONObject("tags")
+        if (t != null) {
+            val ks = t.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val arr = t.optJSONArray(k) ?: continue
+                val list = mutableListOf<String>()
+                for (i in 0 until arr.length()) list.add(arr.optString(i))
+                tags[k] = list
+            }
+        }
+        return BooruPost(
+            id = o.optString("postId"),
+            source = o.optString("source"),
+            preview = o.optString("previewUrl"),
+            sample = o.optString("sampleUrl"),
+            media = o.optString("mediaUrl"),
+            postUrl = o.optString("postUrl"),
+            width = o.optInt("width"),
+            height = o.optInt("height"),
+            rating = o.optString("rating"),
+            score = o.optInt("score"),
+            favCount = o.optInt("favCount"),
+            tags = tags,
+        )
+    }
+
+    private fun booruPage(o: JSONObject): BooruPage {
+        val posts = mutableListOf<BooruPost>()
+        val arr = o.optJSONArray("posts") ?: JSONArray()
+        for (i in 0 until arr.length()) posts.add(booruPost(arr.optJSONObject(i) ?: JSONObject()))
+        val warns = mutableListOf<String>()
+        val wa = o.optJSONArray("warnings") ?: JSONArray()
+        for (i in 0 until wa.length()) warns.add(wa.optString(i))
+        return BooruPage(posts, o.optString("nextCursor"), o.optBoolean("ended", true), warns)
+    }
+
+    fun plugins(base: String): PluginFlags {
+        val o = JSONObject(get(base, "/api/plugins"))
+        return PluginFlags(
+            o.optBoolean("gallery"), o.optBoolean("llm"), o.optBoolean("translation"),
+        )
+    }
+
+    fun gallerySources(base: String): List<BooruSource> {
+        val o = JSONObject(get(base, "/api/gallery/sources"))
+        val out = mutableListOf<BooruSource>()
+        val arr = o.optJSONArray("sources") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val s = arr.optJSONObject(i) ?: continue
+            fun strList(key: String): List<String> {
+                val a = s.optJSONArray(key) ?: JSONArray()
+                return (0 until a.length()).map { a.optString(it) }
+            }
+            out.add(
+                BooruSource(
+                    s.optString("source"),
+                    s.optString("displayName", s.optString("source")),
+                    strList("ratings"), strList("sortValues"), strList("rankingPeriods"),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun galleryQuery(source: String, extra: List<Pair<String, String>>): String {
+        val p = mutableListOf("source=" + java.net.URLEncoder.encode(source, "UTF-8"))
+        for ((k, v) in extra) p.add("$k=" + java.net.URLEncoder.encode(v, "UTF-8"))
+        return p.joinToString("&")
+    }
+
+    fun gallerySearch(
+        base: String, source: String, query: String, rating: String,
+        sort: String, cursor: String = "", limit: Int = 30, random: Boolean = false,
+    ): BooruPage {
+        val p = mutableListOf("limit=$limit")
+        if (query.isNotBlank()) p.add("query=$query")
+        if (rating.isNotBlank()) p.add("rating=$rating")
+        if (sort.isNotBlank()) p.add("sort=$sort")
+        if (cursor.isNotBlank()) p.add("cursor=$cursor")
+        if (random) p.add("random=1")
+        val o = JSONObject(get(base, "/api/gallery/search?" + galleryQuery(source, p)))
+        if (o.has("error")) throw pluginError(o, "画廊搜索失败")
+        return booruPage(o)
+    }
+
+    fun galleryRanking(
+        base: String, source: String, period: String, rating: String,
+        cursor: String = "", limit: Int = 30,
+    ): BooruPage {
+        val p = mutableListOf("limit=$limit")
+        if (period.isNotBlank()) p.add("period=$period")
+        if (rating.isNotBlank()) p.add("rating=$rating")
+        if (cursor.isNotBlank()) p.add("cursor=$cursor")
+        val o = JSONObject(get(base, "/api/gallery/ranking?" + galleryQuery(source, p)))
+        if (o.has("error")) throw pluginError(o, "排行榜获取失败")
+        return booruPage(o)
+    }
+
+    fun galleryDetail(base: String, source: String, postId: String): BooruPost {
+        val o = JSONObject(get(base, "/api/gallery/detail?" + galleryQuery(source, listOf("postId" to postId))))
+        if (o.has("error")) throw pluginError(o, "详情获取失败")
+        return booruPost(o)
+    }
+
+    fun galleryMediaUrl(base: String, source: String, url: String): String {
+        if (url.isBlank()) return ""
+        return normalizeBase(base) + "/api/gallery/media?source=" +
+            java.net.URLEncoder.encode(source, "UTF-8") + "&url=" +
+            java.net.URLEncoder.encode(url, "UTF-8")
+    }
+
+    fun galleryTranslate(base: String, tags: List<String>): Map<String, String> {
+        if (tags.isEmpty()) return emptyMap()
+        val body = JSONObject().put("tags", JSONArray(tags)).toString()
+        val o = JSONObject(post(base, "/api/gallery/translate", body))
+        if (o.has("error")) throw pluginError(o, "标签汉化失败")
+        val tr = o.optJSONObject("translations") ?: JSONObject()
+        val out = mutableMapOf<String, String>()
+        val ks = tr.keys()
+        while (ks.hasNext()) {
+            val k = ks.next()
+            out[k] = tr.optString(k)
+        }
+        return out
+    }
+
+    fun llmExpand(base: String, prompt: String): String {
+        val o = JSONObject(post(base, "/api/llm/expand", JSONObject().put("prompt", prompt).toString()))
+        if (o.has("error")) throw pluginError(o, "扩写失败")
+        return o.optString("text")
+    }
+
+    fun llmTranslate(base: String, text: String, from: String = "en", to: String = "zh"): String {
+        val body = JSONObject().put("text", text).put("from", from).put("to", to).toString()
+        val o = JSONObject(post(base, "/api/llm/translate", body))
+        if (o.has("error")) throw pluginError(o, "翻译失败")
+        return o.optString("text")
+    }
+
+    fun vlmAnalyze(base: String, imageUrl: String): String {
+        val o = JSONObject(post(base, "/api/vlm/analyze", JSONObject().put("image_url", imageUrl).toString()))
+        if (o.has("error")) throw pluginError(o, "图片分析失败")
+        return o.optString("text")
+    }
 }
