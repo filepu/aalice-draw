@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -536,8 +537,14 @@ fun GalleryImage(
     scale: ContentScale = ContentScale.Crop,
 ) {
     val ctx = LocalContext.current
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = url, key2 = server) {
-        if (url.isBlank()) return@produceState
+    var retry by remember(url, server) { mutableStateOf(0) }
+    var failed by remember(url, server) { mutableStateOf(false) }
+    val bmp by produceState<Bitmap?>(initialValue = null, url, server, retry) {
+        failed = false
+        if (url.isBlank()) {
+            failed = true
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
             try {
                 Civ.image(ctx, url, "") ?: run {
@@ -551,11 +558,19 @@ fun GalleryImage(
                 null
             }
         }
+        if (value == null) failed = true
     }
-    if (bmp != null) {
-        Image(bmp!!.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = scale)
-    } else {
-        Box(modifier, contentAlignment = Alignment.Center) {
+    when {
+        bmp != null -> Image(bmp!!.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = scale)
+        failed -> Box(modifier.clickable { retry += 1 }, contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Filled.BrokenImage,
+                contentDescription = "加载失败，点按重试",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        else -> Box(modifier, contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
         }
     }

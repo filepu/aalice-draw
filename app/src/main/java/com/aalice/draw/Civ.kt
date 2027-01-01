@@ -204,11 +204,18 @@ object Civ {
     }
 
     private fun decodeAndCache(bytes: ByteArray, f: File, url: String): Bitmap? {
+        // 先解码，解不出来（HTML 挑战页/截断数据）绝不写盘，避免坏缓存永久卡住
+        val bmp = try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: Exception) {
+            null
+        } ?: return null
         try {
             f.writeBytes(bytes)
         } catch (_: Exception) {
         }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { mem[url] = it }
+        mem[url] = bmp
+        return bmp
     }
 
     private fun normalizeBridge(b: String): String {
@@ -217,15 +224,26 @@ object Civ {
         return s
     }
 
-    // 部分图床（如 AI TAG 的 ai-img）只认浏览器 UA，对 App UA 返回 403
+    // AI TAG 图床（ai-img.10118899.xyz）防盗链：必须浏览器 UA + Referer=https://aitag.win/，缺 Referer 仍 403
     private const val UA_BROWSER = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    private const val AITAG_REFERER = "https://aitag.win/"
 
     private fun fetchBytes(url: String): ByteArray? {
         return try {
-            val ua = if (url.contains("ai-img.10118899.xyz")) UA_BROWSER else "StarDraw/1.0"
-            val req = Request.Builder().url(url).header("User-Agent", ua).get().build()
-            imgClient.newCall(req).execute().use { resp ->
+            val aiImg = url.contains("ai-img.10118899.xyz")
+            val b = Request.Builder().url(url)
+            if (aiImg) {
+                b.header("User-Agent", UA_BROWSER)
+                    .header("Referer", AITAG_REFERER)
+                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            } else {
+                b.header("User-Agent", "StarDraw/1.0")
+            }
+            imgClient.newCall(b.get().build()).execute().use { resp ->
                 if (!resp.isSuccessful) return null
+                // 403 图表页有时也回 200 text/html，别当图片吃掉
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                if (ct.startsWith("text/")) return null
                 resp.body?.bytes()
             }
         } catch (_: Exception) {
