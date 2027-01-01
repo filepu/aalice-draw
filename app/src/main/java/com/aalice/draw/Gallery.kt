@@ -2,6 +2,8 @@ package com.aalice.draw
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -34,7 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,9 +51,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -221,104 +227,149 @@ fun GalleryTab(
         load(true)
     }
 
+    var filtersOpen by remember { mutableStateOf(false) }
+
     Column(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            // 图源
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 图源：单行横向滚动
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 for (s in sources) {
-                    FilterChip(
-                        selected = source == s.id,
-                        onClick = {
-                            source = s.id
-                            rating = s.ratings.firstOrNull().orEmpty()
-                            sort = s.sorts.firstOrNull().orEmpty()
-                            period = s.periods.firstOrNull().orEmpty()
-                            posts = emptyList()
-                            load(true)
-                        },
-                        label = { Text(s.name, fontSize = 11.sp, maxLines = 1) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            // 搜索 / 排行
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = mode == 0, onClick = { mode = 0; if (posts.isEmpty()) load(true) },
-                    label = { Text("搜索", fontSize = 12.sp) }, modifier = Modifier.weight(1f),
-                )
-                FilterChip(
-                    selected = mode == 1, onClick = { mode = 1; posts = emptyList(); load(true) },
-                    label = { Text("排行", fontSize = 12.sp) }, modifier = Modifier.weight(1f),
-                )
-                FilterChip(
-                    selected = translateTags, onClick = { translateTags = !translateTags },
-                    label = { Text("汉化", fontSize = 12.sp) }, modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { posts = emptyList(); load(true) }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(18.dp))
-                }
-            }
-            if (mode == 0) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = query, onValueChange = { query = it },
-                        modifier = Modifier.weight(1f), singleLine = true,
-                        label = { Text("标签 / 关键词") },
-                        placeholder = { Text("neuro-sama") },
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Button(onClick = {
-                        submittedQuery = query.trim()
+                    CompactChip(s.name, source == s.id) {
+                        source = s.id
+                        rating = s.ratings.firstOrNull().orEmpty()
+                        sort = s.sorts.firstOrNull().orEmpty()
+                        period = s.periods.firstOrNull().orEmpty()
+                        random = false
                         posts = emptyList()
                         load(true)
-                    }) {
-                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("搜", fontSize = 12.sp)
                     }
                 }
+            }
+            // 搜索框 / 排行周期 + 切换 + 筛选 + 刷新
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (mode == 0) {
+                    Row(
+                        Modifier.weight(1f).height(34.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(17.dp))
+                            .padding(start = 12.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (query.isEmpty()) {
+                                        Text(
+                                            "标签 / 关键词",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                        IconButton(
+                            onClick = {
+                                submittedQuery = query.trim()
+                                posts = emptyList()
+                                load(true)
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(Icons.Filled.Search, contentDescription = "搜索", modifier = Modifier.size(17.dp))
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val periods = cur?.periods?.ifEmpty { listOf("day", "week", "month") }
+                            ?: listOf("day", "week", "month")
+                        periods.forEach { p ->
+                            CompactChip(p, period == p) {
+                                period = p
+                                posts = emptyList()
+                                load(true)
+                            }
+                        }
+                    }
+                }
+                CompactChip(if (mode == 0) "排行" else "搜索", mode == 1) {
+                    mode = if (mode == 0) 1 else 0
+                    posts = emptyList()
+                    load(true)
+                }
+                if (mode == 0) {
+                    CompactChip("筛选", filtersOpen) { filtersOpen = !filtersOpen }
+                }
+                IconButton(
+                    onClick = { posts = emptyList(); load(true) },
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(17.dp))
+                }
+            }
+            // 高级筛选：默认折叠，点「筛选」才展开
+            if (filtersOpen && mode == 0) {
                 val ratings = cur?.ratings.orEmpty()
                 if (ratings.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         ratings.take(4).forEach { r ->
-                            FilterChip(
-                                selected = rating == r, onClick = { rating = r; posts = emptyList(); load(true) },
-                                label = { Text(r.take(1).uppercase(), fontSize = 11.sp) }, modifier = Modifier.weight(1f),
-                            )
+                            CompactChip(r.take(1).uppercase(), rating == r) {
+                                rating = r
+                                posts = emptyList()
+                                load(true)
+                            }
                         }
                         if (source == "danbooru") {
-                            FilterChip(
-                                selected = random, onClick = { random = !random; posts = emptyList(); load(true) },
-                                label = { Text("随机", fontSize = 11.sp) }, modifier = Modifier.weight(1f),
-                            )
+                            CompactChip("随机", random) {
+                                random = !random
+                                posts = emptyList()
+                                load(true)
+                            }
                         }
                     }
                 }
                 val sorts = cur?.sorts?.take(3) ?: listOf("latest", "score")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     sorts.forEach { s ->
-                        FilterChip(
-                            selected = sort == s,
-                            onClick = { sort = s; posts = emptyList(); load(true) },
-                            label = { Text(s, fontSize = 11.sp, maxLines = 1) },
-                            modifier = Modifier.weight(1f),
-                        )
+                        CompactChip(s, sort == s) {
+                            sort = s
+                            posts = emptyList()
+                            load(true)
+                        }
                     }
-                }
-            } else {
-                val periods = cur?.periods?.ifEmpty { listOf("day", "week", "month") } ?: listOf("day", "week", "month")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    periods.forEach { p ->
-                        FilterChip(
-                            selected = period == p,
-                            onClick = { period = p; posts = emptyList(); load(true) },
-                            label = { Text(p, fontSize = 11.sp) }, modifier = Modifier.weight(1f),
-                        )
-                    }
+                    CompactChip("详情汉化", translateTags) { translateTags = !translateTags }
                 }
             }
             if (msg.isNotBlank() || route.isNotBlank()) {
@@ -327,7 +378,7 @@ fun GalleryTab(
                         if (route.isNotBlank()) "线路：$route" else "",
                         msg,
                     ).filter { it.isNotBlank() }.joinToString(" · "),
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     color = if (msg.isNotBlank()) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                     maxLines = 2,
@@ -455,6 +506,23 @@ fun GalleryTab(
                 }
             },
         )
+    }
+}
+
+/** 紧凑型筛选胶囊：比 Material FilterChip 矮很多，省出画廊浏览空间。 */
+@Composable
+private fun CompactChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = bg,
+        contentColor = fg,
+        modifier = Modifier.height(30.dp).clickable(onClick = onClick),
+    ) {
+        Box(Modifier.padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = 12.sp, maxLines = 1)
+        }
     }
 }
 
