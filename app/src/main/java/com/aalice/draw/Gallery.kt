@@ -61,7 +61,7 @@ import kotlinx.coroutines.withContext
  * Booru 画廊（danbooru / gelbooru / safebooru / aitag）。
  *
  * 浏览不依赖容器/桥接：手机先直连 Booru 站点（Booru.kt），失败才回落到容器
- * 的 /api/gallery/* 代理；缩略图同样先直连 CDN，失败再走容器媒体代理。
+ * 的 /api/gallery 代理；缩略图同样先直连 CDN，失败再走容器媒体代理。
  * 只有「标签汉化」「AI 图片分析」这类需要 LLM 的能力才依赖容器在线。
  */
 @OptIn(ExperimentalMaterial3Api::class)

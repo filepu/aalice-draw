@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  *  - aitag:     /api/ai_works_search、/api/rank/monthly/real、/api/work/{id}（可匿名）
  *  - gelbooru:  dapi 自 2025-06 起强制 api_key + user_id，App 不存凭据 → 只能走容器代理
  *
- * 直连失败时由调用方回落到容器 /api/gallery/*。
+ * 直连失败时由调用方回落到容器 /api/gallery 代理。
  */
 object Booru {
     val SOURCES = listOf(
@@ -51,7 +51,8 @@ object Booru {
         ),
     )
 
-    private const val UA = "StarDraw/1.19 (Android; gallery direct)"
+    // aitag 对非浏览器 UA 返回 403，统一用移动浏览器 UA
+    private const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -62,10 +63,11 @@ object Booru {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     private fun get(url: String): String {
-        val req = Request.Builder().url(url)
+        val b = Request.Builder().url(url)
             .header("User-Agent", UA)
             .header("Accept", "application/json, */*")
-            .get().build()
+        if (url.contains("aitag.win")) b.header("Referer", "https://aitag.win/")
+        val req = b.get().build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
