@@ -217,9 +217,13 @@ object Civ {
         return s
     }
 
+    // 部分图床（如 AI TAG 的 ai-img）只认浏览器 UA，对 App UA 返回 403
+    private const val UA_BROWSER = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
     private fun fetchBytes(url: String): ByteArray? {
         return try {
-            val req = Request.Builder().url(url).header("User-Agent", "StarDraw/1.0").get().build()
+            val ua = if (url.contains("ai-img.10118899.xyz")) UA_BROWSER else "StarDraw/1.0"
+            val req = Request.Builder().url(url).header("User-Agent", ua).get().build()
             imgClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 resp.body?.bytes()

@@ -64,7 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Booru 画廊（danbooru / gelbooru / safebooru / aitag）。
+ * Booru 画廊（danbooru / safebooru / aitag；gelbooru 强制 API 凭据，App 不存凭据故不提供）。
  *
  * 浏览不依赖容器/桥接：手机先直连 Booru 站点（Booru.kt），失败才回落到容器
  * 的 /api/gallery 代理；缩略图同样先直连 CDN，失败再走容器媒体代理。
