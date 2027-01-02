@@ -535,6 +535,6 @@ object Cloud {
         logins[loginKey] = Creds.Login(c.cookie, c.skey, token)
         Creds.save(ctx, Creds.Bundle(accounts, logins))
         val prefix = if (created) "已自动创建 90 天令牌，" else ""
-        return accounts.size to "$prefix发现 ${accounts.size} 个容器"
+        return accounts.size to "${prefix}发现 ${accounts.size} 个容器"
     }
 }
