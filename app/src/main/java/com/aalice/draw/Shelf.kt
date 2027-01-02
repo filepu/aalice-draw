@@ -698,7 +698,7 @@ fun AppImagePicker(
             modifier = Modifier.fillMaxSize(),
         ) {
             items(items, key = { "pk${it.id}" }) { i ->
-                ImageCard(bridge, i, false, onClick = { onPick(i) }, onLong = {})
+                ImageCard(bridge, "", i, false, onClick = { onPick(i) }, onLong = {})
             }
             if (loading || hasMore) {
                 item {
