@@ -86,9 +86,8 @@ import kotlinx.coroutines.withContext
 
 private const val TAB_SHELF = 0
 private const val TAB_GALLERY = 1
-private const val TAB_IMAGES = 2
-private const val TAB_DRAW = 3
-private const val TAB_CLOUD = 4
+private const val TAB_DRAW = 2
+private const val TAB_CLOUD = 3
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,7 +124,6 @@ fun MainScreen() {
     var specTouched by remember { mutableStateOf(false) }
     var showAddress by remember { mutableStateOf(false) }
     var shelfSearch by remember { mutableStateOf(false) }
-    var imageSaved by remember { mutableStateOf(false) }
 
     var prompt by remember { mutableStateOf(Store.prompt(ctx)) }
     var negative by remember { mutableStateOf(Store.negative(ctx)) }
@@ -573,14 +571,6 @@ fun MainScreen() {
                                 Icon(Icons.Filled.Search, contentDescription = "搜索")
                             }
                         }
-                        TAB_IMAGES -> {
-                            IconButton(onClick = { imageSaved = !imageSaved }) {
-                                Icon(
-                                    if (imageSaved) Icons.Filled.Star else Icons.Outlined.Star,
-                                    contentDescription = "自选",
-                                )
-                            }
-                        }
                         else -> {
                             if (busy) {
                                 IconButton(onClick = {
@@ -622,12 +612,6 @@ fun MainScreen() {
                     label = { Text("画廊") },
                 )
                 NavigationBarItem(
-                    selected = tab == TAB_IMAGES,
-                    onClick = { tab = TAB_IMAGES },
-                    icon = { Icon(Icons.Filled.Star, contentDescription = null) },
-                    label = { Text("图片") },
-                )
-                NavigationBarItem(
                     selected = tab == TAB_DRAW,
                     onClick = { tab = TAB_DRAW },
                     icon = { Icon(Icons.Filled.Brush, contentDescription = null) },
@@ -666,6 +650,7 @@ fun MainScreen() {
                 )
                 TAB_GALLERY -> GalleryTab(
                     server = server,
+                    bridge = bridge,
                     onUsePrompt = {
                         prompt = it
                         Store.setPrompt(ctx, it)
@@ -673,16 +658,6 @@ fun MainScreen() {
                         Toast.makeText(ctx, "已填入提示词", Toast.LENGTH_SHORT).show()
                     },
                     onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
-                )
-                TAB_IMAGES -> ImageFeed(
-                    bridge = bridge,
-                    savedActive = imageSaved,
-                    onToast = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
-                    onUsePrompt = {
-                        prompt = it
-                        Store.setPrompt(ctx, it)
-                        tab = TAB_DRAW
-                    },
                 )
                 TAB_DRAW -> DrawTab(
                     server = server,

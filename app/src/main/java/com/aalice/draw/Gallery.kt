@@ -1,5 +1,6 @@
 package com.aalice.draw
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -63,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * Booru 画廊（danbooru / safebooru / aitag；gelbooru 强制 API 凭据，App 不存凭据故不提供）。
@@ -75,9 +79,11 @@ import kotlinx.coroutines.withContext
 @Composable
 fun GalleryTab(
     server: String,
+    bridge: String,
     onUsePrompt: (String) -> Unit,
     onToast: (String) -> Unit,
 ) {
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val sources = Booru.SOURCES
     var source by remember { mutableStateOf("danbooru") }
@@ -99,10 +105,17 @@ fun GalleryTab(
     var detailZh by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var vlmText by remember { mutableStateOf("") }
     var busyLlm by remember { mutableStateOf(false) }
+    var favIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var favVersion by remember { mutableStateOf(0) }
 
     val cur = sources.firstOrNull { it.id == source }
 
     fun load(reset: Boolean = true) {
+        if (source == "favorites") {
+            loading = false
+            msg = ""
+            return
+        }
         if (loading) return
         val useCursor = if (reset) "" else cursor
         val useRandom = random && reset
@@ -218,7 +231,39 @@ fun GalleryTab(
         }
     }
 
+    fun toggleFavorite(p: Api.BooruPost) {
+        scope.launch {
+            val key = favKey(p)
+            val (ms, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
+            if (imgs.any { it.optLong("id") == key }) {
+                val kept = imgs.filterNot { it.optLong("id") == key }
+                withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, kept) }
+                favIds = kept.map { it.optLong("id") }.toSet()
+                onToast("已移出自选")
+            } else {
+                val img = Api.CivImage(
+                    id = key,
+                    url = detailUrl(p),
+                    prompt = promptTags(p),
+                    modelId = 0,
+                    baseModel = "画廊 · ${p.source.uppercase()}",
+                    username = "",
+                    width = p.width,
+                    height = p.height,
+                )
+                imgs.add(imageJson(img).put("fromGallery", true))
+                withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, imgs) }
+                favIds = imgs.map { it.optLong("id") }.toSet()
+                onToast("已加入自选")
+            }
+            favVersion++
+        }
+    }
+
     LaunchedEffect(Unit) {
+        favIds = withContext(Dispatchers.IO) {
+            Civ.loadFavorites(ctx).second.map { it.optLong("id") }.toSet()
+        }
         posts = emptyList()
         msg = ""
         route = ""
@@ -253,124 +298,126 @@ fun GalleryTab(
                     }
                 }
             }
-            // 搜索框 / 排行周期 + 切换 + 筛选 + 刷新
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (mode == 0) {
-                    Row(
-                        Modifier.weight(1f).height(34.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(17.dp))
-                            .padding(start = 12.dp, end = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.weight(1f),
-                            decorationBox = { inner ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (query.isEmpty()) {
-                                        Text(
-                                            "标签 / 关键词",
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                        )
-                                    }
-                                    inner()
-                                }
-                            },
-                        )
-                        IconButton(
-                            onClick = {
-                                submittedQuery = query.trim()
-                                posts = emptyList()
-                                load(true)
-                            },
-                            modifier = Modifier.size(30.dp),
+            if (source != "favorites") {
+                // 搜索框 / 排行周期 + 切换 + 筛选 + 刷新
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (mode == 0) {
+                        Row(
+                            Modifier.weight(1f).height(34.dp)
+                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(17.dp))
+                                .padding(start = 12.dp, end = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Filled.Search, contentDescription = "搜索", modifier = Modifier.size(17.dp))
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { inner ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (query.isEmpty()) {
+                                            Text(
+                                                "标签 / 关键词",
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+                            IconButton(
+                                onClick = {
+                                    submittedQuery = query.trim()
+                                    posts = emptyList()
+                                    load(true)
+                                },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(Icons.Filled.Search, contentDescription = "搜索", modifier = Modifier.size(17.dp))
+                            }
                         }
-                    }
-                } else {
-                    Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val periods = cur?.periods?.ifEmpty { listOf("day", "week", "month") }
-                            ?: listOf("day", "week", "month")
-                        periods.forEach { p ->
-                            CompactChip(p, period == p) {
-                                period = p
-                                posts = emptyList()
-                                load(true)
+                    } else {
+                        Row(
+                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val periods = cur?.periods?.ifEmpty { listOf("day", "week", "month") }
+                                ?: listOf("day", "week", "month")
+                            periods.forEach { p ->
+                                CompactChip(p, period == p) {
+                                    period = p
+                                    posts = emptyList()
+                                    load(true)
+                                }
                             }
                         }
                     }
+                    CompactChip(if (mode == 0) "排行" else "搜索", mode == 1) {
+                        mode = if (mode == 0) 1 else 0
+                        posts = emptyList()
+                        load(true)
+                    }
+                    if (mode == 0) {
+                        CompactChip("筛选", filtersOpen) { filtersOpen = !filtersOpen }
+                    }
+                    IconButton(
+                        onClick = { posts = emptyList(); load(true) },
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(17.dp))
+                    }
                 }
-                CompactChip(if (mode == 0) "排行" else "搜索", mode == 1) {
-                    mode = if (mode == 0) 1 else 0
-                    posts = emptyList()
-                    load(true)
-                }
-                if (mode == 0) {
-                    CompactChip("筛选", filtersOpen) { filtersOpen = !filtersOpen }
-                }
-                IconButton(
-                    onClick = { posts = emptyList(); load(true) },
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(17.dp))
-                }
-            }
-            // 高级筛选：默认折叠，点「筛选」才展开
-            if (filtersOpen && mode == 0) {
-                val ratings = cur?.ratings.orEmpty()
-                if (ratings.isNotEmpty()) {
+                // 高级筛选：默认折叠，点「筛选」才展开
+                if (filtersOpen && mode == 0) {
+                    val ratings = cur?.ratings.orEmpty()
+                    if (ratings.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ratings.take(4).forEach { r ->
+                                CompactChip(r.take(1).uppercase(), rating == r) {
+                                    rating = r
+                                    posts = emptyList()
+                                    load(true)
+                                }
+                            }
+                            if (source == "danbooru") {
+                                CompactChip("随机", random) {
+                                    random = !random
+                                    posts = emptyList()
+                                    load(true)
+                                }
+                            }
+                        }
+                    }
+                    val sorts = cur?.sorts?.take(3) ?: listOf("latest", "score")
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ratings.take(4).forEach { r ->
-                            CompactChip(r.take(1).uppercase(), rating == r) {
-                                rating = r
+                        sorts.forEach { s ->
+                            CompactChip(s, sort == s) {
+                                sort = s
                                 posts = emptyList()
                                 load(true)
                             }
                         }
-                        if (source == "danbooru") {
-                            CompactChip("随机", random) {
-                                random = !random
-                                posts = emptyList()
-                                load(true)
-                            }
-                        }
+                        CompactChip("详情汉化", translateTags) { translateTags = !translateTags }
                     }
-                }
-                val sorts = cur?.sorts?.take(3) ?: listOf("latest", "score")
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    sorts.forEach { s ->
-                        CompactChip(s, sort == s) {
-                            sort = s
-                            posts = emptyList()
-                            load(true)
-                        }
-                    }
-                    CompactChip("详情汉化", translateTags) { translateTags = !translateTags }
                 }
             }
             if (msg.isNotBlank() || route.isNotBlank()) {
@@ -387,8 +434,11 @@ fun GalleryTab(
             }
         }
 
-        Box(Modifier.fillMaxSize()) {
-            if (posts.isEmpty() && loading) {
+        if (source == "favorites") {
+            FavoritesFeed(bridge, server, favVersion, onToast, onUsePrompt)
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                if (posts.isEmpty() && loading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
                 }
@@ -441,6 +491,7 @@ fun GalleryTab(
                     }
                 }
             }
+            }
         }
     }
 
@@ -448,7 +499,20 @@ fun GalleryTab(
     if (d != null) {
         AlertDialog(
             onDismissRequest = { detail = null },
-            title = { Text("${d.source.uppercase()} #${d.id}", fontSize = 14.sp) },
+            title = {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${d.source.uppercase()} #${d.id}", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { toggleFavorite(d) }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            if (favIds.contains(favKey(d))) Icons.Filled.Star else Icons.Outlined.Star,
+                            contentDescription = "自选",
+                            tint = if (favIds.contains(favKey(d))) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            },
             text = {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -582,6 +646,9 @@ private fun gridUrl(p: Api.BooruPost): String = p.sample.ifBlank { p.preview }
 /** 详情用原图（media），失败自动回退 sample / preview。 */
 private fun detailUrl(p: Api.BooruPost): String =
     p.media.ifBlank { p.sample }.ifBlank { p.preview }
+
+/** 画廊帖子在自选收藏里的稳定 ID（与 Civitai 图片 ID 区分开）。 */
+private fun favKey(p: Api.BooruPost): Long = ("${p.source}:${p.id}").hashCode().toLong()
 
 private fun promptTags(p: Api.BooruPost): String {
     val order = listOf("character", "copyright", "general", "meta")

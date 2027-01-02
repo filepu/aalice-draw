@@ -324,7 +324,7 @@ fun ModelShelf(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(feed, key = { "m${it.id}" }) { m ->
-                    ModelCard(bridge, m, favIds.contains(m.id),
+                    ModelCard(bridge, m,
                         onClick = { detail = m }, onLong = { addFav(m) })
                 }
                 if (loading || hasMore) {
@@ -350,7 +350,7 @@ fun ModelShelf(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(favs, key = { "m${it.id}" }) { m ->
-                        ModelCard(bridge, m, true,
+                        ModelCard(bridge, m,
                             onClick = { detail = m }, onLong = { removeFav(m) })
                     }
                 }
@@ -359,105 +359,25 @@ fun ModelShelf(
     }
 }
 
-// ---------------- 图片流 ----------------
+// ---------------- 自选（收藏的图片） ----------------
 
 @Composable
-fun ImageFeed(
+fun FavoritesFeed(
     bridge: String,
-    savedActive: Boolean,
+    server: String,
+    version: Int,
     onToast: (String) -> Unit,
     onUsePrompt: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var feed by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
-    var favs by remember { mutableStateOf<List<Api.CivImage>>(emptyList()) }
-    var favIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var nextCursor by remember { mutableStateOf("") }
-    var hasMore by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var cachedAt by remember { mutableStateOf(0L) }
+    var favs by remember { mutableStateOf<List<Pair<Api.CivImage, Boolean>>>(emptyList()) }
     var bigImage by remember { mutableStateOf<Api.CivImage?>(null) }
-    val feedState = rememberLazyGridState()
-    val favState = rememberLazyGridState()
 
     fun loadFavs() {
         scope.launch {
             val (_, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
-            favs = imgs.map { imageFrom(it) }
-            favIds = favs.map { it.id }.toSet()
-        }
-    }
-
-    fun loadFromCache() {
-        scope.launch {
-            val (items, cursor, ts) = withContext(Dispatchers.IO) { Civ.loadCache(ctx, "images") }
-            if (items.isNotEmpty()) {
-                feed = items.map { imageFrom(it) }
-                nextCursor = cursor
-                hasMore = cursor.isNotBlank()
-                cachedAt = ts
-            }
-        }
-    }
-
-    fun loadFeed(cur: String, append: Boolean) {
-        if (loading) return
-        loading = true
-        error = ""
-        scope.launch {
-            try {
-                val (items, next) = withContext(Dispatchers.IO) { Civ.fetchImages(cur) }
-                feed = if (append) {
-                    feed + items.filter { n -> feed.none { it.id == n.id } }
-                } else items
-                nextCursor = next
-                hasMore = next.isNotBlank()
-                cachedAt = System.currentTimeMillis()
-                withContext(Dispatchers.IO) {
-                    Civ.saveCache(ctx, "images", feed.map { imageJson(it) }, nextCursor)
-                }
-            } catch (e: Exception) {
-                if (feed.isEmpty()) {
-                    error = e.message?.take(60) ?: "离线"
-                } else {
-                    error = "离线，显示缓存"
-                }
-            } finally {
-                loading = false
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        loadFavs()
-        loadFromCache()
-        loadFeed("", false)
-    }
-
-    val feedAtEnd by remember {
-        derivedStateOf {
-            val info = feedState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
-        }
-    }
-    LaunchedEffect(feedAtEnd, hasMore, loading) {
-        if (!savedActive && feedAtEnd && hasMore && !loading) loadFeed(nextCursor, true)
-    }
-
-    fun addFav(i: Api.CivImage) {
-        if (favIds.contains(i.id)) {
-            onToast("已在自选")
-            return
-        }
-        scope.launch {
-            val (ms, imgs) = withContext(Dispatchers.IO) { Civ.loadFavorites(ctx) }
-            if (!imgs.any { it.optLong("id") == i.id }) imgs.add(imageJson(i))
-            withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, imgs) }
-            loadFavs()
-            onToast("已加入自选")
+            favs = imgs.map { imageFrom(it) to it.optBoolean("fromGallery") }
         }
     }
 
@@ -467,9 +387,11 @@ fun ImageFeed(
             val kept = imgs.filterNot { it.optLong("id") == i.id }
             withContext(Dispatchers.IO) { Civ.saveFavorites(ctx, ms, kept) }
             loadFavs()
+            onToast("已移除自选")
         }
     }
 
+    LaunchedEffect(version) { loadFavs() }
     androidx.activity.compose.BackHandler(enabled = bigImage != null) { bigImage = null }
 
     val bi = bigImage
@@ -483,15 +405,17 @@ fun ImageFeed(
                 IconButton(onClick = { bigImage = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                 }
-                IconButton(onClick = { if (favIds.contains(bi.id)) removeFav(bi) else addFav(bi) }) {
-                    Icon(
-                        if (favIds.contains(bi.id)) Icons.Filled.Star else Icons.Outlined.Star,
-                        contentDescription = null,
-                    )
+                IconButton(onClick = { removeFav(bi); bigImage = null }) {
+                    Icon(Icons.Filled.Star, contentDescription = "移除自选")
                 }
             }
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                CivImage(bridge, bi.url, Modifier.fillMaxWidth().height(380.dp), ContentScale.Fit)
+                if (favs.firstOrNull { it.first.id == bi.id }?.second == true) {
+                    GalleryImage(server, "", bi.url,
+                        Modifier.fillMaxWidth().height(380.dp), ContentScale.Fit)
+                } else {
+                    CivImage(bridge, bi.url, Modifier.fillMaxWidth().height(380.dp), ContentScale.Fit)
+                }
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -532,53 +456,22 @@ fun ImageFeed(
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        if (error.isNotBlank()) {
-            Text(error, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-        } else if (cachedAt > 0 && !loading) {
-            Text("缓存 · " + timeAgo(cachedAt), Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
+    if (favs.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("暂无自选图片 · 在画廊详情点星标加入", fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
         }
-        if (savedActive) {
-            if (favs.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("空", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                }
-            } else {
-                LazyVerticalGrid(
-                    state = favState,
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(favs, key = { "i${it.id}" }) { i ->
-                        ImageCard(bridge, i, true, onClick = { bigImage = i }, onLong = { removeFav(i) })
-                    }
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                state = feedState,
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(feed, key = { "i${it.id}" }) { i ->
-                    ImageCard(bridge, i, favIds.contains(i.id),
-                        onClick = { bigImage = i }, onLong = { addFav(i) })
-                }
-                if (loading || hasMore) {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        }
-                    }
-                }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(favs, key = { "f${it.first.id}" }) { (i, fromGallery) ->
+                ImageCard(bridge, server, i, fromGallery,
+                    onClick = { bigImage = i }, onLong = { removeFav(i) })
             }
         }
     }
@@ -587,7 +480,7 @@ fun ImageFeed(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ModelCard(
-    bridge: String, m: Api.CivModel, fav: Boolean,
+    bridge: String, m: Api.CivModel,
     onClick: () -> Unit, onLong: () -> Unit,
 ) {
     Card(
@@ -612,14 +505,6 @@ fun ModelCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (fav) {
-                    Icon(
-                        Icons.Filled.Star,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
             }
         }
     }
@@ -628,7 +513,7 @@ fun ModelCard(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ImageCard(
-    bridge: String, i: Api.CivImage, fav: Boolean,
+    bridge: String, server: String, i: Api.CivImage, fromGallery: Boolean,
     onClick: () -> Unit, onLong: () -> Unit,
 ) {
     Card(
@@ -637,14 +522,14 @@ fun ImageCard(
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong),
     ) {
         Box {
-            CivImage(bridge, i.url, Modifier.fillMaxWidth().aspectRatio(0.8f))
-            if (fav) {
-                Icon(
-                    Icons.Filled.Star,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp),
+            if (fromGallery) {
+                GalleryImage(
+                    server = server, source = "",
+                    url = i.url,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(0.8f),
                 )
+            } else {
+                CivImage(bridge, i.url, Modifier.fillMaxWidth().aspectRatio(0.8f))
             }
         }
     }

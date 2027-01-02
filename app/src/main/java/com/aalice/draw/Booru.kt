@@ -43,6 +43,12 @@ object Booru {
             listOf("new"),
             listOf("month"),
         ),
+        Api.BooruSource(
+            "favorites", "自选",
+            emptyList(),
+            emptyList(),
+            emptyList(),
+        ),
     )
 
     // UA 按站点区分：danbooru 在 Cloudflare 后面，浏览器 UA 会触发人机验证（403 Just a moment），
