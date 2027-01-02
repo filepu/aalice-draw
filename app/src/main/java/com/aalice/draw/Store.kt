@@ -8,7 +8,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import java.io.OutputStream
 
-/** Local preferences: server address and drawing options only. No credentials stored. */
+/** 本地设置：服务器地址与画图选项。凭据由 Creds 用 Android Keystore 加密保存。 */
 object Store {
     private const val NAME = "aalice_draw_prefs"
     private const val KEY_SERVER = "server_url"

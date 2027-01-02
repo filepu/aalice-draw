@@ -152,7 +152,14 @@ object Api {
         }
     }
 
-    // ---------- 本机桥接服务（Cookie / token 只留在本机，不进 App） ----------
+    // ---------- 云服务与模型下载：手机直连 CloudStudio（凭据由 Creds 加密保管） ----------
+
+    /** 由 MainScreen 注入应用上下文，供直连客户端读取加密凭据。 */
+    @Volatile var appCtx: android.content.Context? = null
+    private fun ctx(): android.content.Context =
+        appCtx ?: throw IOException("应用上下文未初始化")
+
+    fun hasCreds(): Boolean = appCtx?.let { Creds.hasAny(it) } ?: false
 
     data class CloudAccount(
         val id: String = "",
@@ -182,114 +189,24 @@ object Api {
         val accounts: List<CloudAccount> = emptyList(),
     )
 
-    private fun parseAccounts(arr: JSONArray?): List<CloudAccount> {
-        val out = mutableListOf<CloudAccount>()
-        if (arr == null) return out
-        for (i in 0 until arr.length()) {
-            val a = arr.optJSONObject(i) ?: continue
-            val h = if (a.isNull("hours")) null else a.optDouble("hours", 0.0)
-            val r = if (a.isNull("reward_hours")) null else a.optDouble("reward_hours", 0.0)
-            out.add(
-                CloudAccount(
-                    a.optString("id", ""), a.optString("label", ""), h,
-                    a.optString("status", ""), a.optString("signin_text", ""), r,
-                )
-            )
-        }
-        return out
-    }
-
-    private fun bridgeCall(base: String, path: String, body: String? = null): JSONObject {
-        val o = JSONObject(if (body == null) get(base, path) else post(base, path, body))
-        if (!o.optBoolean("ok", true)) {
-            throw IOException(o.optString("error", "桥接调用失败"))
-        }
-        return o
-    }
-
-    fun cloudStatus(base: String, account: String = ""): CloudStatus {
-        val q = if (account.isBlank()) "" else "/status?account=" + java.net.URLEncoder.encode(account, "UTF-8")
-        val o = bridgeCall(base, q.ifBlank { "/status" })
-        val specs = mutableListOf<String>()
-        val arr = o.optJSONArray("specs") ?: JSONArray()
-        for (i in 0 until arr.length()) specs.add(arr.getString(i))
-        val stock = mutableMapOf<String, String>()
-        val stockObj = o.optJSONObject("spec_stock")
-        if (stockObj != null) {
-            val keys = stockObj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                stock[k] = stockObj.optString(k, "UNKNOWN")
-            }
-        }
-        val prices = mutableMapOf<String, Double>()
-        val priceObj = o.optJSONObject("spec_prices")
-        if (priceObj != null) {
-            val keys = priceObj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                prices[k] = priceObj.optDouble(k, 0.0)
-            }
-        }
-        val hours = if (o.isNull("remaining_hours")) null else o.getDouble("remaining_hours")
-        val reward = if (o.isNull("reward_hours")) null else o.getDouble("reward_hours")
-        val curPrice = if (o.isNull("current_price")) null else o.getDouble("current_price")
-        return CloudStatus(
-            container = o.optString("container", "未知"),
-            remainingHours = hours,
-            signinText = o.optString("signin_text", ""),
-            rewardHours = reward,
-            specs = specs,
-            specStock = stock,
-            specPrices = prices,
-            currentSpec = o.optString("current_spec", ""),
-            currentPrice = curPrice,
-            phase = o.optString("phase", ""),
-            elapsed = o.optInt("elapsed", 0),
-            lastAction = o.optString("last_action", ""),
-            lastNote = o.optString("last_note", ""),
-            lastError = o.optString("last_error", ""),
-            account = o.optString("account", ""),
-            accounts = parseAccounts(o.optJSONArray("accounts")),
-        )
-    }
+    // 所有云服务调用均改为手机直连 CloudStudio；base 参数保留以兼容现有调用点。
+    fun cloudStatus(base: String, account: String = ""): CloudStatus =
+        Cloud.status(ctx(), account)
 
     fun cloudAccounts(base: String): List<CloudAccount> =
-        parseAccounts(bridgeCall(base, "/accounts").optJSONArray("accounts"))
+        Cloud.accounts(ctx())
 
-    fun cloudSignin(base: String, account: String = ""): String {
-        val o = bridgeCall(base, "/signin", JSONObject().put("account", account).toString())
-        return o.optString("status_text", "签到已执行")
-    }
+    fun cloudSignin(base: String, account: String = ""): String =
+        Cloud.signin(ctx(), account)
 
-    fun cloudPower(base: String, on: Boolean, account: String = ""): String {
-        val o = bridgeCall(base, if (on) "/on" else "/off", JSONObject().put("account", account).toString())
-        return o.optString("status", if (on) "已开机" else "已关机")
-    }
+    fun cloudPower(base: String, on: Boolean, account: String = ""): String =
+        Cloud.power(ctx(), on, account)
 
-    fun cloudGpu(base: String, spec: String, account: String = ""): String {
-        val o = bridgeCall(base, "/gpu", JSONObject().put("spec", spec).put("account", account).toString())
-        return o.optString("note", "已切换至 $spec")
-    }
+    fun cloudGpu(base: String, spec: String, account: String = ""): String =
+        Cloud.gpu(ctx(), spec, account)
 
-    fun cloudLink(base: String, port: Int = 8199, account: String = ""): String {
-        val o = bridgeCall(base, "/link", JSONObject().put("port", port).put("account", account).toString())
-        val link = o.opt("link")
-        return when (link) {
-            is String -> link
-            is JSONObject -> {
-                val url = link.optString("url", "")
-                val host = link.optString("host", "")
-                val scheme = link.optString("scheme", "https")
-                when {
-                    url.isNotBlank() -> url
-                    host.isNotBlank() -> "$scheme://$host"
-                    else -> throw IOException("未获取到端口链接")
-                }
-            }
-            else -> throw IOException("未获取到端口链接")
-        }
-    }
+    fun cloudLink(base: String, port: Int = 8199, account: String = ""): String =
+        Cloud.link(ctx(), port, account)
 
     data class CivVersion(
         val id: Long,
@@ -324,123 +241,13 @@ object Api {
 
     data class CivFavorites(val models: List<CivModel>, val images: List<CivImage>)
 
-    fun civUrl(bridge: String, path: String): String =
-        normalizeBase(bridge) + if (path.startsWith("/")) path else "/$path"
-
-    fun civFetchBytes(bridge: String, path: String): ByteArray {
-        val req = Request.Builder().url(civUrl(bridge, path)).get().build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.bytes() ?: throw IOException("空图片")
-        }
-    }
-
-    private fun civObj(bridge: String, path: String): JSONObject {
-        val o = JSONObject(get(bridge, path))
-        if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "请求失败"))
-        return o
-    }
-
-    private fun civVer(o: JSONObject): CivVersion {
-        val imgs = mutableListOf<String>()
-        val arr = o.optJSONArray("images") ?: JSONArray()
-        for (i in 0 until arr.length()) imgs.add(arr.optString(i))
-        return CivVersion(
-            o.optLong("id"), o.optString("name"), o.optString("baseModel"),
-            o.optString("fileName"), o.optDouble("sizeKB", 0.0) / 1024.0, imgs,
-        )
-    }
-
-    private fun civImageOf(o: JSONObject): CivImage = CivImage(
-        o.optLong("id"), o.optString("url"), o.optString("prompt"),
-        o.optLong("modelId"), o.optString("baseModel"), o.optString("username"),
-        o.optInt("width"), o.optInt("height"),
-    )
-
-    private fun civModel(o: JSONObject): CivModel {
-        val vers = mutableListOf<CivVersion>()
-        val arr = o.optJSONArray("versions") ?: JSONArray()
-        for (i in 0 until arr.length()) vers.add(civVer(arr.optJSONObject(i) ?: JSONObject()))
-        return CivModel(
-            o.optLong("id"), o.optString("name"), o.optString("type"),
-            o.optString("creator"), o.optLong("downloads"), o.optLong("likes"),
-            o.optString("cover"), vers,
-        )
-    }
-
-    fun civModels(bridge: String, q: String, types: String, cursor: String): Pair<List<CivModel>, String> {
-        val params = mutableListOf("sort=Most Downloaded")
-        if (q.isNotBlank()) params.add("q=" + java.net.URLEncoder.encode(q.trim(), "UTF-8"))
-        if (types.isNotBlank()) params.add("types=" + types)
-        if (cursor.isNotBlank()) params.add("cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
-        val o = civObj(bridge, "/civitai/models?" + params.joinToString("&"))
-        val items = mutableListOf<CivModel>()
-        val arr = o.optJSONArray("items") ?: JSONArray()
-        for (i in 0 until arr.length()) items.add(civModel(arr.optJSONObject(i) ?: JSONObject()))
-        return items to o.optString("nextCursor")
-    }
-
-    fun civImages(bridge: String, cursor: String): Pair<List<CivImage>, String> {
-        val url = if (cursor.isNotBlank())
-            "/civitai/images?sort=Most%20Reactions&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")
-        else "/civitai/images?sort=Most%20Reactions"
-        val o = civObj(bridge, url)
-        val items = mutableListOf<CivImage>()
-        val arr = o.optJSONArray("items") ?: JSONArray()
-        for (i in 0 until arr.length()) {
-            val x = arr.optJSONObject(i) ?: continue
-            items.add(civImageOf(x))
-        }
-        return items to o.optString("nextCursor")
-    }
-
-    fun civFavorites(bridge: String): CivFavorites {
-        val o = civObj(bridge, "/civitai/favorites")
-        val models = mutableListOf<CivModel>()
-        val ma = o.optJSONArray("models") ?: JSONArray()
-        for (i in 0 until ma.length()) models.add(civModel(ma.optJSONObject(i) ?: JSONObject()))
-        val images = mutableListOf<CivImage>()
-        val ia = o.optJSONArray("images") ?: JSONArray()
-        for (i in 0 until ia.length()) {
-            val x = ia.optJSONObject(i) ?: continue
-            images.add(civImageOf(x))
-        }
-        return CivFavorites(models, images)
-    }
-
-    fun civSaveFavorite(bridge: String, kind: String, data: JSONObject): String {
-        val body = JSONObject().put("kind", kind).put("data", data).toString()
-        val o = JSONObject(post(bridge, "/civitai/favorite", body))
-        if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "收藏失败"))
-        return o.optString("saved")
-    }
-
-    fun civRemoveFavorite(bridge: String, kind: String, id: Long) {
-        val req = Request.Builder()
-            .url(civUrl(bridge, "/civitai/favorite?id=$id&kind=$kind"))
-            .delete().build()
-        client.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            val o = JSONObject(body)
-            if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "取消失败"))
-        }
-    }
-
     fun civDownload(bridge: String, versionId: Long, type: String, name: String) {
-        val body = JSONObject()
-            .put("versionId", versionId)
-            .put("type", type)
-            .put("name", name)
-            .toString()
-        val o = JSONObject(post(bridge, "/civitai/download", body))
-        if (!o.optBoolean("ok", true)) throw IOException(o.optString("error", "下载失败"))
+        val c = ctx()
+        Cloud.civDownload(c, versionId, type, name, Store.account(c))
     }
 
-    fun civDownloadState(bridge: String, versionId: Long): String {
-        val o = civObj(bridge, "/civitai/download?versionId=$versionId")
-        return o.optString("state", "unknown")
-    }
+    fun civDownloadState(bridge: String, versionId: Long): String =
+        Cloud.civDownloadState(ctx(), versionId, Store.account(ctx()))
 
     // ---------- 容器内 Booru 画廊 / 提示词助手（经 Flask 后端转发，凭据只留容器） ----------
 

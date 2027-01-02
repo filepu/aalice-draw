@@ -24,10 +24,9 @@ import kotlin.math.min
  * 域名策略（国内可用性实测）：
  *  - civitai.com 在国内不可达（且已被 Clash fake-ip 接管，测不出真实结果）；
  *  - civitai.red 是官方 2026-04 起提供的第二入口，API 完全兼容，**手机直连可用**；
- *  - 但图片 CDN 只有 image.civitai.com，red 不提供图片域名。
- *  所以：API 直连 civitai.red，图片回落到本机桥接代理。
+ *  - 图片 CDN 为 image.civitai.com，手机开节点可直连；若仍填了本机桥接地址则优先走其缓存。
  *
- * 桥接只保留 CloudStudio 操作与 LoRA 下载（需要账号凭据）。
+ * API 直连 civitai.red，不依赖本机桥接。模型下载由 Cloud.exec 在容器内执行。
  */
 object Civ {
     /** API 域名：red 在国内直连可用。 */
@@ -187,15 +186,15 @@ object Civ {
             } catch (_: Exception) {
             }
         }
-        // 1) 桥接代理优先：电脑通，且已做磁盘缓存
-        if (bridge.isNotBlank()) {
+        // 1) 若仍填写了本机桥接地址（http/https），优先走它的磁盘缓存
+        if (bridge.startsWith("http://") || bridge.startsWith("https://")) {
             val proxied = "/civitai/img?u=" + java.net.URLEncoder.encode(url, "UTF-8")
             val b1 = fetchBytes(normalizeBridge(bridge) + proxied)
             if (b1 != null) {
                 return decodeAndCache(b1, f, url)
             }
         }
-        // 2) 兜底直连 CDN
+        // 2) 直连 CDN（手机节点可达）
         val bytes = fetchBytes(url)
         if (bytes != null) {
             return decodeAndCache(bytes, f, url)

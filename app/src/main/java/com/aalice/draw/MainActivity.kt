@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -111,8 +113,27 @@ fun MainScreen() {
     var connMsg by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
 
-    var bridge by remember { mutableStateOf(Store.bridge(ctx)) }
-    var bridgeDraft by remember { mutableStateOf(bridge) }
+    Api.appCtx = ctx.applicationContext
+    var bridge by remember { mutableStateOf(if (Creds.hasAny(ctx)) "local" else "") }
+    var importBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var importPass by remember { mutableStateOf("") }
+    var importMsg by remember { mutableStateOf("") }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                importBytes = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }
+                importPass = ""
+                importMsg = ""
+            } catch (e: Exception) {
+                importMsg = "读取失败：${e.message?.take(60)}"
+            }
+        }
+    }
     var cloud by remember { mutableStateOf<Api.CloudStatus?>(null) }
     var cloudMsg by remember { mutableStateOf("") }
     var cloudBusy by remember { mutableStateOf(false) }
@@ -191,17 +212,17 @@ fun MainScreen() {
     }
 
     /** 刷新各账号的机时总览（供账号切换 chips 显示）。 */
-    fun loadAccounts(base: String) {
+    fun loadAccounts() {
         scope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { Api.cloudAccounts(base) }
+                val list = withContext(Dispatchers.IO) { Api.cloudAccounts("") }
                 if (list.isNotEmpty()) accounts = list
             } catch (_: Exception) {
             }
         }
     }
 
-    fun pollBridgeUntilIdle(base: String) {
+    fun pollBridgeUntilIdle() {
         if (cloudPollJob?.isActive == true) return
         val acct = account
         cloudPollJob = scope.launch {
@@ -209,13 +230,13 @@ fun MainScreen() {
             while (isActive) {
                 delay(3000)
                 try {
-                    val st = withContext(Dispatchers.IO) { Api.cloudStatus(base, acct) }
+                    val st = withContext(Dispatchers.IO) { Api.cloudStatus("", acct) }
                     applyCloud(st)
                     if (st.phase.isBlank()) {
                         cloudMsg = if (st.lastError.isNotBlank()) "失败：${st.lastError.take(80)}" else ""
                         if (st.lastAction == "on" && st.container.equals("Running", ignoreCase = true)) {
                             try {
-                                val url = withContext(Dispatchers.IO) { Api.cloudLink(base, 8199, acct) }
+                                val url = withContext(Dispatchers.IO) { Api.cloudLink("", 8199, acct) }
                                 server = url
                                 Store.setServer(ctx, url)
                                 serverDraft = url
@@ -234,25 +255,24 @@ fun MainScreen() {
                     break
                 }
             }
-            loadAccounts(base)
+            loadAccounts()
         }
     }
 
     fun bridgeAction(action: suspend () -> String) {
         if (cloudBusy) return
         if (bridge.isBlank()) {
-            cloudMsg = "桥接未连接"
+            cloudMsg = "未导入凭据"
             return
         }
         cloudBusy = true
         cloudMsg = ""
         scope.launch {
-            val base = Api.normalizeBase(bridge)
-            try {
+                    try {
                 withContext(Dispatchers.IO) { action() }
-                val st = withContext(Dispatchers.IO) { Api.cloudStatus(base, account) }
+                val st = withContext(Dispatchers.IO) { Api.cloudStatus("", account) }
                 applyCloud(st)
-                pollBridgeUntilIdle(base)
+                pollBridgeUntilIdle()
             } catch (e: Exception) {
                 cloudMsg = "失败：${e.message?.take(80)}"
             } finally {
@@ -264,32 +284,31 @@ fun MainScreen() {
     /** 关机状态下开机：先应用选中规格，再启动容器。 */
     fun bootWithSpec(spec: String) {
         if (cloudBusy || bridge.isBlank()) {
-            if (bridge.isBlank()) cloudMsg = "桥接未连接"
+            if (bridge.isBlank()) cloudMsg = "未导入凭据"
             return
         }
-        val base = Api.normalizeBase(bridge)
-        val cur = cloud?.currentSpec.orEmpty()
+            val cur = cloud?.currentSpec.orEmpty()
         val acct = account
         cloudBusy = true
         cloudMsg = ""
         scope.launch {
             try {
                 if (cur.isNotBlank() && cur != spec) {
-                    withContext(Dispatchers.IO) { Api.cloudGpu(base, spec, acct) }
+                    withContext(Dispatchers.IO) { Api.cloudGpu("", spec, acct) }
                     var ticks = 0
                     while (isActive) {
                         delay(3000)
-                        val s = withContext(Dispatchers.IO) { Api.cloudStatus(base, acct) }
+                        val s = withContext(Dispatchers.IO) { Api.cloudStatus("", acct) }
                         applyCloud(s)
                         if (s.phase.isBlank()) break
                         ticks++
                         if (ticks > 60) throw RuntimeException("切换超时")
                     }
                 }
-                withContext(Dispatchers.IO) { Api.cloudPower(base, true, acct) }
-                val st = withContext(Dispatchers.IO) { Api.cloudStatus(base, acct) }
+                withContext(Dispatchers.IO) { Api.cloudPower("", true, acct) }
+                val st = withContext(Dispatchers.IO) { Api.cloudStatus("", acct) }
                 applyCloud(st)
-                pollBridgeUntilIdle(base)
+                pollBridgeUntilIdle()
             } catch (e: Exception) {
                 cloudMsg = "失败：${e.message?.take(80)}"
             } finally {
@@ -298,25 +317,21 @@ fun MainScreen() {
         }
     }
 
-    fun refreshCloud(url: String = bridgeDraft, silent: Boolean = false, autoPick: Boolean = false) {
-        if (url.isBlank()) {
-            cloudMsg = "未填桥接地址"
+    fun refreshCloud(silent: Boolean = false, autoPick: Boolean = false) {
+        if (bridge.isBlank()) {
+            cloudMsg = "请先导入凭据"
             return
         }
         cloudBusy = true
         scope.launch {
             try {
-                val normalized = Api.normalizeBase(url)
-                val st = withContext(Dispatchers.IO) { Api.cloudStatus(normalized, account) }
+                val st = withContext(Dispatchers.IO) { Api.cloudStatus("", account) }
                 applyCloud(st)
-                bridge = normalized
-                Store.setBridge(ctx, normalized)
-                bridgeDraft = normalized
                 cloudMsg = ""
                 if (autoPick) {
                     // 拉各账号机时总览；没选过账号、或当前账号已没机时 → 自动切到额度最多的账号
                     try {
-                        val list = withContext(Dispatchers.IO) { Api.cloudAccounts(normalized) }
+                        val list = withContext(Dispatchers.IO) { Api.cloudAccounts("") }
                         if (list.isNotEmpty()) {
                             accounts = list
                             val cur = list.firstOrNull { it.id == account }
@@ -331,11 +346,11 @@ fun MainScreen() {
                     }
                     if (account.isNotBlank() && st.account != account) {
                         // 自动切了账号：重新拉新账号的状态，运行中则顺手更新容器链接
-                        val st2 = withContext(Dispatchers.IO) { Api.cloudStatus(normalized, account) }
+                        val st2 = withContext(Dispatchers.IO) { Api.cloudStatus("", account) }
                         applyCloud(st2)
                         if (st2.container.equals("Running", ignoreCase = true)) {
                             try {
-                                val u = withContext(Dispatchers.IO) { Api.cloudLink(normalized, 8199, account) }
+                                val u = withContext(Dispatchers.IO) { Api.cloudLink("", 8199, account) }
                                 server = u
                                 Store.setServer(ctx, u)
                                 serverDraft = u
@@ -344,7 +359,7 @@ fun MainScreen() {
                         }
                     }
                 }
-                if (cloud?.phase.orEmpty().isNotBlank()) pollBridgeUntilIdle(normalized)
+                if (cloud?.phase.orEmpty().isNotBlank()) pollBridgeUntilIdle()
             } catch (e: Exception) {
                 if (!silent) cloudMsg = "失败：${e.message?.take(60)}"
             } finally {
@@ -363,20 +378,19 @@ fun MainScreen() {
         cloudBusy = true
         scope.launch {
             try {
-                val base = Api.normalizeBase(bridge)
-                val st = withContext(Dispatchers.IO) { Api.cloudStatus(base, id) }
+                            val st = withContext(Dispatchers.IO) { Api.cloudStatus("", id) }
                 applyCloud(st)
                 cloudMsg = ""
                 if (st.container.equals("Running", ignoreCase = true)) {
                     try {
-                        val u = withContext(Dispatchers.IO) { Api.cloudLink(base, 8199, id) }
+                        val u = withContext(Dispatchers.IO) { Api.cloudLink("", 8199, id) }
                         server = u
                         Store.setServer(ctx, u)
                         serverDraft = u
                     } catch (_: Exception) {
                     }
                 }
-                if (st.phase.isNotBlank()) pollBridgeUntilIdle(base)
+                if (st.phase.isNotBlank()) pollBridgeUntilIdle()
             } catch (e: Exception) {
                 cloudMsg = "失败：${e.message?.take(60)}"
             } finally {
@@ -388,8 +402,7 @@ fun MainScreen() {
     LaunchedEffect(Unit) {
         if (!bridgeAutoTried) {
             bridgeAutoTried = true
-            val savedBridge = Store.bridge(ctx)
-            refreshCloud(savedBridge, silent = true, autoPick = true)
+            refreshCloud(silent = true, autoPick = true)
             val savedServer = Store.server(ctx)
             if (savedServer.isNotBlank()) {
                 val i = try {
@@ -469,7 +482,7 @@ fun MainScreen() {
                         }
                         if (!present) {
                             val opt = opts[name] ?: throw Exception("缺少 $name")
-                            if (bridge.isBlank()) throw Exception("未设置桥接")
+                            if (bridge.isBlank()) throw Exception("未导入凭据")
                             progress = "下载 ${opt.label}"
                             withContext(Dispatchers.IO) { Api.civDownload(bridge, opt.versionId, "LORA", opt.label) }
                             var n = 0
@@ -588,7 +601,7 @@ fun MainScreen() {
                             IconButton(onClick = {
                                 tab = TAB_CLOUD
                                 showAddress = true
-                                if (cloud == null) refreshCloud(bridgeDraft, silent = true, autoPick = true)
+                                if (cloud == null) refreshCloud(silent = true, autoPick = true)
                             }) {
                                 Icon(Icons.Filled.Settings, contentDescription = "地址")
                             }
@@ -621,7 +634,7 @@ fun MainScreen() {
                     selected = tab == TAB_CLOUD,
                     onClick = {
                         tab = TAB_CLOUD
-                        if (cloud == null) refreshCloud(bridgeDraft, silent = true, autoPick = true)
+                        if (cloud == null) refreshCloud(silent = true, autoPick = true)
                     },
                     icon = { Icon(Icons.Filled.CloudQueue, contentDescription = null) },
                     label = { Text("云服务") },
@@ -682,7 +695,15 @@ fun MainScreen() {
                 CloudTab(
                     serverDraft = serverDraft, onServerDraft = { serverDraft = it },
                     connMsg = connMsg, checking = checking, onTestServer = { testConnection() },
-                    bridgeDraft = bridgeDraft, onBridgeDraft = { bridgeDraft = it },
+                    hasCreds = bridge.isNotBlank(),
+                    onImport = { importLauncher.launch(arrayOf("application/octet-stream", "application/json", "*/*")) },
+                    onClearCreds = {
+                        Creds.clear(ctx)
+                        bridge = ""
+                        cloud = null
+                        importMsg = "已清除手机上的云端凭据"
+                    },
+                    importMsg = importMsg,
                     cloud = cloud, cloudMsg = cloudMsg, cloudBusy = cloudBusy,
                     accounts = accounts, account = account, onSelectAccount = { switchAccount(it) },
                     targetSpec = targetSpec, onTargetSpec = {
@@ -691,17 +712,17 @@ fun MainScreen() {
                     },
                     showAddress = showAddress, onShowAddress = { showAddress = !showAddress },
                     onRefresh = { refreshCloud(autoPick = true) },
-                    onSignin = { bridgeAction { Api.cloudSignin(Api.normalizeBase(bridge), account) } },
+                    onSignin = { bridgeAction { Api.cloudSignin("", account) } },
                     onPower = { on ->
                         if (on) bootWithSpec(targetSpec)
-                        else bridgeAction { Api.cloudPower(Api.normalizeBase(bridge), false, account) }
+                        else bridgeAction { Api.cloudPower("", false, account) }
                     },
                     onSwitchSpec = {
-                        bridgeAction { Api.cloudGpu(Api.normalizeBase(bridge), targetSpec, account) }
+                        bridgeAction { Api.cloudGpu("", targetSpec, account) }
                     },
                     onLink = {
                         bridgeAction {
-                            val url = Api.cloudLink(Api.normalizeBase(bridge), 8199, account)
+                            val url = Api.cloudLink("", 8199, account)
                             server = url
                             Store.setServer(ctx, url)
                             serverDraft = url
@@ -713,6 +734,43 @@ fun MainScreen() {
                 }
             }
         }
+    }
+
+    val ib = importBytes
+    if (ib != null) {
+        AlertDialog(
+            onDismissRequest = { importBytes = null },
+            title = { Text("凭据包口令") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("输入电脑导出时设置的口令", fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = importPass, onValueChange = { importPass = it },
+                        label = { Text("口令") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (importMsg.isNotBlank()) {
+                        Text(importMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        val n = Creds.importBundle(ctx, ib, importPass)
+                        importBytes = null
+                        importPass = ""
+                        bridge = "local"
+                        importMsg = "已导入 $n 个账号，凭据已加密保存"
+                        refreshCloud(autoPick = true)
+                    } catch (e: Exception) {
+                        importMsg = "导入失败：${e.message?.take(80)}"
+                    }
+                }) { Text("导入") }
+            },
+            dismissButton = { TextButton(onClick = { importBytes = null }) { Text("取消") } },
+        )
     }
 }
 
@@ -1071,7 +1129,7 @@ fun DrawTab(
 fun CloudTab(
     serverDraft: String, onServerDraft: (String) -> Unit,
     connMsg: String, checking: Boolean, onTestServer: () -> Unit,
-    bridgeDraft: String, onBridgeDraft: (String) -> Unit,
+    hasCreds: Boolean, onImport: () -> Unit, onClearCreds: () -> Unit, importMsg: String,
     cloud: Api.CloudStatus?, cloudMsg: String, cloudBusy: Boolean,
     accounts: List<Api.CloudAccount>, account: String, onSelectAccount: (String) -> Unit,
     targetSpec: String, onTargetSpec: (String) -> Unit,
@@ -1100,6 +1158,20 @@ fun CloudTab(
         val sameSpec = targetSpec == curSpec && curSpec.isNotBlank()
         val targetLabel = targetSpec + (prices[targetSpec]?.let { " %.2f/h".format(it) } ?: "")
         val signed = cloud?.signinText?.contains("已领取", ignoreCase = true) == true
+
+        if (!hasCreds) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("尚未导入云端凭据", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text(
+                        "在电脑上导出加密凭据包，传到手机后点下方导入，即可脱离电脑桥接直接使用云服务与模型下载。",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    )
+                    Button(onClick = onImport) { Text("导入凭据") }
+                }
+            }
+        }
 
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1241,7 +1313,7 @@ fun CloudTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("地址", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text("地址与凭据", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             Icon(
                 if (showAddress) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                 contentDescription = null,
@@ -1249,12 +1321,18 @@ fun CloudTab(
             )
         }
         if (showAddress) {
-            OutlinedTextField(
-                value = bridgeDraft, onValueChange = onBridgeDraft,
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("http://电脑IP:8899") },
-                label = { Text("桥接") },
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onImport) { Text(if (hasCreds) "重新导入凭据" else "导入凭据") }
+                if (hasCreds) OutlinedButton(onClick = onClearCreds) { Text("清除") }
+            }
+            Text(
+                "凭据加密保存在手机，无需电脑桥接",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
+            if (importMsg.isNotBlank()) {
+                Text(importMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
             OutlinedTextField(
                 value = serverDraft, onValueChange = onServerDraft,
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
