@@ -76,7 +76,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -115,25 +114,11 @@ fun MainScreen() {
 
     Api.appCtx = ctx.applicationContext
     var bridge by remember { mutableStateOf(if (Creds.hasAny(ctx)) "local" else "") }
-    var importBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var importPass by remember { mutableStateOf("") }
+    var pasteDialog by remember { mutableStateOf(false) }
+    var pasteCookie by remember { mutableStateOf("") }
+    var pasteToken by remember { mutableStateOf("") }
+    var pasteBusy by remember { mutableStateOf(false) }
     var importMsg by remember { mutableStateOf("") }
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                importBytes = withContext(Dispatchers.IO) {
-                    ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }
-                importPass = ""
-                importMsg = ""
-            } catch (e: Exception) {
-                importMsg = "读取失败：${e.message?.take(60)}"
-            }
-        }
-    }
     var cloud by remember { mutableStateOf<Api.CloudStatus?>(null) }
     var cloudMsg by remember { mutableStateOf("") }
     var cloudBusy by remember { mutableStateOf(false) }
@@ -262,7 +247,7 @@ fun MainScreen() {
     fun bridgeAction(action: suspend () -> String) {
         if (cloudBusy) return
         if (bridge.isBlank()) {
-            cloudMsg = "未导入凭据"
+            cloudMsg = "未保存凭据"
             return
         }
         cloudBusy = true
@@ -284,7 +269,7 @@ fun MainScreen() {
     /** 关机状态下开机：先应用选中规格，再启动容器。 */
     fun bootWithSpec(spec: String) {
         if (cloudBusy || bridge.isBlank()) {
-            if (bridge.isBlank()) cloudMsg = "未导入凭据"
+            if (bridge.isBlank()) cloudMsg = "未保存凭据"
             return
         }
             val cur = cloud?.currentSpec.orEmpty()
@@ -319,7 +304,7 @@ fun MainScreen() {
 
     fun refreshCloud(silent: Boolean = false, autoPick: Boolean = false) {
         if (bridge.isBlank()) {
-            cloudMsg = "请先导入凭据"
+            cloudMsg = "请先粘贴 Cookie"
             return
         }
         cloudBusy = true
@@ -482,7 +467,7 @@ fun MainScreen() {
                         }
                         if (!present) {
                             val opt = opts[name] ?: throw Exception("缺少 $name")
-                            if (bridge.isBlank()) throw Exception("未导入凭据")
+                            if (bridge.isBlank()) throw Exception("未保存凭据")
                             progress = "下载 ${opt.label}"
                             withContext(Dispatchers.IO) { Api.civDownload(bridge, opt.versionId, "LORA", opt.label) }
                             var n = 0
@@ -696,7 +681,12 @@ fun MainScreen() {
                     serverDraft = serverDraft, onServerDraft = { serverDraft = it },
                     connMsg = connMsg, checking = checking, onTestServer = { testConnection() },
                     hasCreds = bridge.isNotBlank(),
-                    onImport = { importLauncher.launch(arrayOf("application/octet-stream", "application/json", "*/*")) },
+                    onImport = {
+                        pasteCookie = ""
+                        pasteToken = ""
+                        importMsg = ""
+                        pasteDialog = true
+                    },
                     onClearCreds = {
                         Creds.clear(ctx)
                         bridge = ""
@@ -736,40 +726,65 @@ fun MainScreen() {
         }
     }
 
-    val ib = importBytes
-    if (ib != null) {
+    if (pasteDialog) {
         AlertDialog(
-            onDismissRequest = { importBytes = null },
-            title = { Text("凭据包口令") },
+            onDismissRequest = { if (!pasteBusy) pasteDialog = false },
+            title = { Text("手动粘贴凭据") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("输入电脑导出时设置的口令", fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = importPass, onValueChange = { importPass = it },
-                        label = { Text("口令") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(
+                        "粘贴 cloudstudio-session cookie；立即用 Keystore 加密保存，不写明文文件。",
+                        fontSize = 12.sp,
                     )
+                    OutlinedTextField(
+                        value = pasteCookie, onValueChange = { pasteCookie = it },
+                        label = { Text("Cookie（必填）") }, maxLines = 3,
+                        enabled = !pasteBusy, modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = pasteToken, onValueChange = { pasteToken = it },
+                        label = { Text("开放 API Token（选填，留空自动创建）") }, maxLines = 3,
+                        enabled = !pasteBusy, modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (pasteBusy) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("正在保存并获取容器列表…", fontSize = 12.sp)
+                        }
+                    }
                     if (importMsg.isNotBlank()) {
                         Text(importMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    try {
-                        val n = Creds.importBundle(ctx, ib, importPass)
-                        importBytes = null
-                        importPass = ""
-                        bridge = "local"
-                        importMsg = "已导入 $n 个账号，凭据已加密保存"
-                        refreshCloud(autoPick = true)
-                    } catch (e: Exception) {
-                        importMsg = "导入失败：${e.message?.take(80)}"
+                TextButton(enabled = !pasteBusy && pasteCookie.isNotBlank(), onClick = {
+                    pasteBusy = true
+                    importMsg = ""
+                    scope.launch {
+                        try {
+                            Creds.saveManual(ctx, pasteCookie, pasteToken)
+                            val (_, msg) = withContext(Dispatchers.IO) { Cloud.discover(ctx) }
+                            bridge = "local"
+                            pasteDialog = false
+                            pasteCookie = ""
+                            pasteToken = ""
+                            importMsg = "$msg，凭据已加密保存"
+                            refreshCloud(autoPick = true)
+                        } catch (e: Exception) {
+                            importMsg = "保存失败：${e.message?.take(100)}"
+                        } finally {
+                            pasteBusy = false
+                        }
                     }
-                }) { Text("导入") }
+                }) { Text(if (pasteBusy) "处理中" else "保存") }
             },
-            dismissButton = { TextButton(onClick = { importBytes = null }) { Text("取消") } },
+            dismissButton = {
+                TextButton(enabled = !pasteBusy, onClick = { pasteDialog = false }) { Text("取消") }
+            },
         )
     }
 }
@@ -1162,13 +1177,13 @@ fun CloudTab(
         if (!hasCreds) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("尚未导入云端凭据", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("尚未保存云端凭据", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Text(
-                        "在电脑上导出加密凭据包，传到手机后点下方导入，即可脱离电脑桥接直接使用云服务与模型下载。",
+                        "粘贴 cloudstudio-session cookie 后本地加密保存，token 与容器列表自动获取，无需电脑桥接。",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                     )
-                    Button(onClick = onImport) { Text("导入凭据") }
+                    Button(onClick = onImport) { Text("粘贴 Cookie") }
                 }
             }
         }
@@ -1322,11 +1337,11 @@ fun CloudTab(
         }
         if (showAddress) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onImport) { Text(if (hasCreds) "重新导入凭据" else "导入凭据") }
+                Button(onClick = onImport) { Text(if (hasCreds) "重新粘贴 Cookie" else "粘贴 Cookie") }
                 if (hasCreds) OutlinedButton(onClick = onClearCreds) { Text("清除") }
             }
             Text(
-                "凭据加密保存在手机，无需电脑桥接",
+                "Cookie 立即加密保存在手机；token 与容器列表自动获取，无需电脑桥接。",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )

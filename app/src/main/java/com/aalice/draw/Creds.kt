@@ -80,6 +80,42 @@ object Creds {
         prefs(ctx).edit().remove(KEY_CT).remove(KEY_IV).apply()
     }
 
+    /** 保存整包凭据：明文仅在内存中序列化，立即用 Keystore 密钥加密落盘。 */
+    fun save(ctx: Context, b: Bundle) {
+        val lo = JSONObject()
+        for ((k, v) in b.logins) {
+            lo.put(k, JSONObject()
+                .put("cookie", v.cookie)
+                .put("skey", v.skey)
+                .put("token", v.token))
+        }
+        val aa = JSONArray()
+        for (a in b.accounts) {
+            aa.put(JSONObject()
+                .put("id", a.id)
+                .put("label", a.label)
+                .put("login", a.login)
+                .put("appId", a.appId)
+                .put("spaceKey", a.spaceKey)
+                .put("region", a.region))
+        }
+        val plain = JSONObject().put("logins", lo).put("accounts", aa)
+            .toString().toByteArray(Charsets.UTF_8)
+        val (ct, iv) = encrypt(key(), plain)
+        prefs(ctx).edit()
+            .putString(KEY_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
+            .putString(KEY_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
+            .apply()
+    }
+
+    /** 手动粘贴 cookie（token 选填）后先加密落盘，再由 Cloud.discover 补全 token 与容器列表。 */
+    fun saveManual(ctx: Context, cookie: String, token: String) {
+        val c = cookie.trim()
+        require(c.isNotBlank()) { "请粘贴 cloudstudio-session cookie" }
+        val login = Login(c, "", token.trim())
+        save(ctx, Bundle(emptyList(), mapOf("manual" to login)))
+    }
+
     /** 读取已解密的凭据；未导入时返回 null。 */
     fun load(ctx: Context): Bundle? {
         val ctB64 = prefs(ctx).getString(KEY_CT, "") ?: return null

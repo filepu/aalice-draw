@@ -443,4 +443,98 @@ object Cloud {
             "error"
         }
     }
+
+    // ---------------- 手动粘贴凭据后的自动补全 ----------------
+
+    private val SCOPES = listOf(
+        "r:user", "r:user:id",
+        "r:lite_app", "c:lite_app", "u:lite_app", "d:lite_app",
+        "c:code_segment",
+        "r:billing:limit_package", "c:billing:limit_package",
+        "u:billing:limit_package", "d:billing:limit_package",
+        "c:billing:limit_package:bind", "d:billing:limit_package:bind",
+        "c:credential:bind", "d:credential:bind",
+        "c:billing:resource", "r:billing:usage",
+    )
+
+    /** 仅凭 Cookie + djb2 XSRF 创建 90 天开放 API token，明文只出现在这一次响应里。 */
+    private fun mintToken(c: Creds.Login): String {
+        val arr = JSONArray()
+        for (s in SCOPES) arr.put(s)
+        val body = JSONObject()
+            .put("description", "aalice-draw")
+            .put("scopes", arr)
+            .put("expiresIn", 90)
+            .toString()
+        val o = call("POST", "$CONSOLE/openToken", consoleHeaders(c), body)
+        return o.optJSONObject("data")?.optString("token").orEmpty()
+            .ifBlank { throw IOException("创建开放 API 令牌失败：响应无 token") }
+    }
+
+    private fun userIdOf(token: String): String {
+        return try {
+            val part = token.split('.')[1]
+            val padded = part + "=".repeat((4 - part.length % 4) % 4)
+            val raw = android.util.Base64.decode(padded, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING)
+            JSONObject(String(raw, Charsets.UTF_8)).optString("userId")
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun regionOf(webide: String): String {
+        if (!webide.contains(".cloudstudio.")) return "ap-shanghai2"
+        return try {
+            val afterScheme = webide.substringAfter("://")
+            val afterFirst = afterScheme.substringAfter(".")
+            val region = afterFirst.substringBefore(".cloudstudio")
+            region.ifBlank { "ap-shanghai2" }
+        } catch (_: Exception) {
+            "ap-shanghai2"
+        }
+    }
+
+    /** 用已保存的 cookie（和可选 token）自动换取 token 并拉取全部容器列表，落盘加密保存。 */
+    fun discover(ctx: Context): Pair<Int, String> {
+        val b = Creds.load(ctx) ?: throw IOException("请先粘贴 cookie")
+        val loginKey = "manual"
+        val c = b.logins[loginKey] ?: b.logins.values.firstOrNull()
+            ?: throw IOException("请先粘贴 cookie")
+        var created = false
+        var token = c.token
+        if (token.isBlank()) {
+            token = mintToken(c)
+            created = true
+        }
+        val uid = userIdOf(token)
+        val url = "$OPEN/liteapps?pageNumber=0&pageSize=50" +
+            (if (uid.isNotBlank()) "&userId=$uid" else "")
+        val o = call("GET", url, openHeaders(Creds.Login(c.cookie, c.skey, token)))
+        val content = o.optJSONObject("data")?.optJSONArray("content")
+            ?: o.optJSONArray("content")
+            ?: JSONArray()
+        val accounts = mutableListOf<Creds.Account>()
+        for (i in 0 until content.length()) {
+            val item = content.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            val ws = item.optJSONObject("workspace") ?: JSONObject()
+            val sk = ws.optString("spaceKey").ifBlank { item.optString("space_key") }
+            if (id.isBlank() || sk.isBlank()) continue
+            val webide = ws.optJSONObject("connections")?.optString("webIDE").orEmpty()
+            val title = item.optString("title").ifBlank { item.optString("liteAppName").ifBlank { id } }
+            accounts.add(Creds.Account(
+                id = id,
+                label = title,
+                login = loginKey,
+                appId = id,
+                spaceKey = sk,
+                region = regionOf(webide),
+            ))
+        }
+        val logins = b.logins.toMutableMap()
+        logins[loginKey] = Creds.Login(c.cookie, c.skey, token)
+        Creds.save(ctx, Creds.Bundle(accounts, logins))
+        val prefix = if (created) "已自动创建 90 天令牌，" else ""
+        return accounts.size to "$prefix发现 ${accounts.size} 个容器"
+    }
 }
