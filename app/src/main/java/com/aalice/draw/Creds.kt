@@ -1,13 +1,13 @@
 package com.aalice.draw
 
 import android.content.Context
+import android.util.Base64
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,7 +28,7 @@ object Creds {
     private const val PREFS = "aalice_creds_enc"
     private const val KEY_CT = "ct"
     private const val KEY_IV = "iv"
-    private const val AAD = "aalice-creds-v1".toByteArray(Charsets.UTF_8)
+    private val AAD = "aalice-creds-v1".toByteArray(Charsets.UTF_8)
     private const val GCM_TAG_BITS = 128
     private const val PBKDF2_ROUNDS = 150_000
 
